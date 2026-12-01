@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { HttpError } from '../app/utils/server/requireApprovedUser';
-import { HOT_LEADS_PAGE } from '../app/utils/server/hotLeadContract';
+import { HOT_LEADS_PAGE, HOT_LEAD_ROLE_SETS, withHotLeadRoles } from '../app/utils/server/hotLeadContract';
 import {
   applyLatBand,
   describeLatBand,
@@ -335,10 +335,10 @@ describe('hot lead territory capability', () => {
     assert.equal(body.capabilities.territoryGate, true);
     assert.deepEqual(body.hotLeads.map((item) => [item.id, item.canDispo, item.dispoBlock]), [
       ['ghl_in', true, null],
-      ['ghl_out', false, 'outside_territory'],
-      ['ghl_blank', false, 'no_coords'],
+      ['ghl_out', true, null],
+      ['ghl_blank', true, null],
     ]);
-    assert.deepEqual(calls, ['uid-1']);
+    assert.deepEqual(calls, []);
 
     const one = await handleHotLeadsGet({
       user: user('closer'),
@@ -347,10 +347,27 @@ describe('hot lead territory capability', () => {
       territories,
     });
     assert.equal(one.status, 200);
-    const hotLead = (one.body as { hotLead: { canDispo: boolean; dispoBlock: string } }).hotLead;
-    assert.equal(hotLead.canDispo, false);
-    assert.equal(hotLead.dispoBlock, 'outside_territory');
-    assert.deepEqual(calls, ['uid-1', 'uid-1']);
+    const hotLead = (one.body as { hotLead: { canDispo: boolean; dispoBlock: string | null } }).hotLead;
+    assert.equal(hotLead.canDispo, true);
+    assert.equal(hotLead.dispoBlock, null);
+    assert.deepEqual(calls, []);
+  });
+
+  it('a setter who can see 3PL still cannot dispo one outside territory', async () => {
+    await withHotLeadRoles(HOT_LEAD_ROLE_SETS.B, async () => {
+      const calls: string[] = [];
+      const rows = [row('ghl_out', pin({ lat: 43.02, lng: -77.59 }))];
+      const map = await handleHotLeadsGet({
+        user: user('setter'),
+        params: new URLSearchParams(MAP),
+        store: store(rows, []),
+        territories: loader([{ id: 'box', data: { userId: 'uid-1', polygon: BOX } }], calls),
+      });
+      assert.equal(map.status, 200);
+      const pins = (map.body as { hotLeads: Array<{ canDispo: boolean; dispoBlock: string | null }> }).hotLeads;
+      assert.deepEqual(pins.map((item) => [item.canDispo, item.dispoBlock]), [[false, 'outside_territory']]);
+      assert.deepEqual(calls, ['uid-1']);
+    });
   });
 
   it('lets staff dispo anywhere and does not read territories', async () => {

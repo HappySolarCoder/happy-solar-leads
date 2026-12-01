@@ -2323,7 +2323,7 @@ describe('field dispo: closers knock outside their territories', { concurrency: 
     assert.deepEqual(mobileKnockEvents([event]), [{ leadId: 'lead-1', at: actionMs, dispositionId: 'not-home' }]);
   });
 
-  it('3PL rule is unchanged: a closer outside their territory is still refused on hotLeads (legacy)', async () => {
+  it('a closer outside their territory knocks a 3PL and the pin is updated (legacy)', async () => {
     const db = new FakeDb();
     db.put(`users/${CLOSER}`, approvedUser({ role: 'closer' }));
     db.put('hotLeads/ghl_opp1', { lat: LEAD_LAT, lng: LEAD_LNG, hotStatus: 'active' });
@@ -2346,8 +2346,10 @@ describe('field dispo: closers knock outside their territories', { concurrency: 
         deleteField: () => ({ marker: 'delete-field' }),
       },
     });
-    assert.equal(result.status, 403, JSON.stringify(result.body));
-    assert.equal(result.body.reasonCode, 'out_of_territory');
-    assert.equal(result.body.dispoBlock, 'outside_territory');
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.equal(result.body.result, 'applied');
+    assert.equal(result.body.reasonCode, undefined);
+    assert.equal(db.docs.get('hotLeads/ghl_opp1')?.dispositionedBy, CLOSER);
+    assert.equal(db.docs.get('hotLeads/ghl_opp1')?.status, 'go-back');
   });
 });

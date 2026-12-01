@@ -590,7 +590,7 @@ describe('GET /api/hot-leads?mode=points', () => {
     assert.equal((mapBody.hotLeads[0].contacts as Array<{ phone: string }>)[0].phone, SECRET_PHONE);
     assert.equal(mapBody.hotLeads[0].address, SECRET_STREET);
     assert.equal(calls.lat?.length, 1);
-    assert.equal(territories.length, 1);
+    assert.equal(territories.length, 0);
 
     const detail = await handleHotLeadsGet({
       user: user('closer'),

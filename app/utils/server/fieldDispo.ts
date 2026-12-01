@@ -928,7 +928,8 @@ async function applyDraft(input: {
 
   const staff = input.role === 'admin' || input.role === 'manager';
   // Closers (solar consultants) skip the leads ownership gate for knocks and notes, like staff:
-  // no flag read, never refused or counts-only. 3PL is applyHotLead, unchanged. knockAnywhere.ts.
+  // no flag read, never refused or counts-only. 3PL dispo is applyHotLead, which skips
+  // the territory gate for closers too. knockAnywhere.ts.
   const closer = knocksAnywhereRole(input.role);
   const owned = ownsLead(lead, input.uid);
   let callerTerritories: { docs: DispoSnap[]; truncated: boolean } | null = null;
@@ -1273,8 +1274,9 @@ function applyKnock(
 
 /**
  * Hot leads use the role set in hotLeadContract. GPS is a flag, never a block.
- * The pin territory gate runs after the receipt replay, the role check, and
- * the 404, and before any write. A stored receipt still replays.
+ * Closers skip the pin territory gate the same way staff do. Every other role
+ * still hits it after the receipt replay, the role check, and the 404, and
+ * before any write. A stored receipt still replays.
  * Writes stay off ghl, contacts, coordinates, geo, import, and the link ids.
  */
 async function applyHotLead(
@@ -1420,16 +1422,19 @@ async function applyHotKnock(
   // reads hotLeads history (web counters, mobile, and the reporting mirror all read
   // fieldKnockEvents). Reads first (flag, existing event), writes after.
   const eventRef = input.db.collection(FIELD_KNOCK_EVENTS).doc(`${input.uid}_${draft.draftId}`);
-  // reason 'in_territory' = the knocker owns a territory containing the pin. 'staff' = an admin/manager the
-  // gate let through everywhere (pinTerritoryGate bypasses staff) whose own territories do not contain it.
-  // The label is informational only: both count identically.
+  // reason 'in_territory' = the knocker owns a territory containing the pin.
+  // 'staff' = an admin/manager the gate let through whose own territories do not contain it.
+  // 'closer' = a solar consultant the gate let through whose own territories do not contain it.
+  // The label is informational only: all three count identically.
   let writeEvent = false;
-  let eventReason: 'in_territory' | 'staff' = 'in_territory';
+  let eventReason: 'in_territory' | 'staff' | typeof KNOCK_ANYWHERE_EVENT_REASON = 'in_territory';
   if ((await readOwnershipMode(input.db, input.tx, input.deps.now?.() ?? Date.now())) === 'territory') {
     writeEvent = !(await input.tx.get(eventRef)).exists;
-    if (writeEvent && (input.role === 'admin' || input.role === 'manager')) {
+    if (writeEvent && (input.role === 'admin' || input.role === 'manager' || knocksAnywhereRole(input.role))) {
       const loaded = await loadTerritories(input.db, input.tx, input.uid);
-      if (!decidePinTerritory(loaded, { uid: input.uid, lat: lead.lat, lng: lead.lng }).allowed) eventReason = 'staff';
+      if (!decidePinTerritory(loaded, { uid: input.uid, lat: lead.lat, lng: lead.lng }).allowed) {
+        eventReason = input.role === 'admin' || input.role === 'manager' ? 'staff' : KNOCK_ANYWHERE_EVENT_REASON;
+      }
     }
   }
   if (Object.keys(patch).length > 0) input.tx.update(leadRef, patch);

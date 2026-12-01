@@ -241,7 +241,7 @@ describe('hot lead dispo', () => {
     assert.equal(doc.doNotCall, true);
     assert.equal(doc.lat, 43.1);
     assert.deepEqual(doc.geo, { source: 'census' });
-    assert.equal(open.db.ops.filter((name) => name === 'territories').length, 1);
+    assert.equal(open.db.ops.filter((name) => name === 'territories').length, 0);
     assert.equal(open.db.ops.includes('leads'), false);
     assert.equal(open.db.ops.includes('homeowners'), false);
     assert.deepEqual(open.db.caps, [HOT_LEAD_DISPOSITION_READ_LIMIT]);
@@ -255,7 +255,7 @@ describe('hot lead dispo', () => {
     const claimed = harness({ lead: { lat: 43.1, lng: -77.6, claimedBy: 'other-rep', hotStatus: 'active' } });
     const byCloser = await claimed.run(knock({ draftId: 'draft-claimed' }));
     assert.equal(byCloser.status, 200, JSON.stringify(byCloser.body));
-    assert.equal(claimed.db.ops.filter((name) => name === 'territories').length, 1);
+    assert.equal(claimed.db.ops.filter((name) => name === 'territories').length, 0);
 
     const manager = harness({
       role: 'manager',

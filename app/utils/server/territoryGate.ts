@@ -1,4 +1,5 @@
 import type { DispoDb, DispoSnap, DispoTransaction } from './fieldDispo';
+import { knocksAnywhereRole } from '@/app/utils/knockAnywhere';
 import { insideTerritory } from '@/app/utils/territoryManager';
 
 export const TERRITORY_QUERY_LIMIT = 200;
@@ -61,9 +62,10 @@ export function countedPolygons(docs: DispoSnap[], uid: string): Array<Array<{ l
 }
 
 /**
- * Fail closed. Staff bypass is the only override. Truncation is decided
- * before any polygon is tested, because a capped read cannot prove the pin
- * is outside every territory. The point test is insideTerritory alone.
+ * Fail closed. Staff and solar consultants bypass before this runs.
+ * Truncation is decided before any polygon is tested, because a capped read
+ * cannot prove the pin is outside every territory. The point test is
+ * insideTerritory alone.
  */
 export function decidePinTerritory(
   loaded: TerritoryLoad,
@@ -87,7 +89,11 @@ export async function pinTerritoryGate(
   tx: DispoTransaction,
   input: PinTerritoryInput,
 ): Promise<PinTerritoryResult> {
-  if (input.role === 'admin' || input.role === 'manager') return { allowed: true };
+  // Managers, admins, and solar consultants (`closer`) skip this gate on every
+  // caller: 3PL knock, notes, claim, release, and the canDispo read. Setters do not.
+  if (input.role === 'admin' || input.role === 'manager' || knocksAnywhereRole(input.role)) {
+    return { allowed: true };
+  }
   let byUid = territoryLoads.get(tx);
   if (!byUid) {
     byUid = new Map();
