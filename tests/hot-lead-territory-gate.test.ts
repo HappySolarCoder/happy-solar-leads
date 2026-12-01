@@ -396,9 +396,10 @@ describe('3PL territory gate', () => {
       it(`${variant} ${role} knock, status, notes, claim, and release`, async () => {
         await withHotLeadRoles(HOT_LEAD_ROLE_SETS[variant], async () => {
           const staff = role === 'manager' || role === 'admin';
+          const skipsTerritory = staff || role === 'closer';
           const roleAllowed = allowed.has(role);
           for (const scenario of scenarios) {
-            const expectBlock = roleAllowed ? (staff ? 'allow' : scenario.block) : 'permission_denied';
+            const expectBlock = roleAllowed ? (skipsTerritory ? 'allow' : scenario.block) : 'permission_denied';
             const knock = await runDispo(role, scenario, knockBody(role, scenario));
             const status = await runDispo(role, scenario, knockBody(role, scenario, { status: 'interested', disposition: 'Interested' }));
             const notes = await runDispo(role, scenario, {
@@ -431,10 +432,10 @@ describe('3PL territory gate', () => {
               if (expectBlock === 'allow') {
                 assert.equal(result.status, 200, `${where} ${JSON.stringify(result.body)}`);
                 assert.equal(result.body.result, 'applied', where);
-                assert.equal(db.territoryQueries, staff ? 0 : 1, where);
+                assert.equal(db.territoryQueries, skipsTerritory ? 0 : 1, where);
                 const writeAt = db.events.findIndex((event) => event.startsWith('update ') || event.startsWith('create '));
                 const queryAt = db.events.findIndex((event) => event.startsWith('query territories'));
-                if (!staff) {
+                if (!skipsTerritory) {
                   assert.ok(queryAt >= 0 && writeAt > queryAt, where);
                 } else {
                   assert.equal(queryAt, -1, where);
@@ -471,43 +472,46 @@ describe('3PL territory gate', () => {
       territory_unknown: scenarios.find((scenario) => scenario.name === 'truncated') as Scenario,
       no_coords: scenarios.find((scenario) => scenario.name === 'no-coords') as Scenario,
     };
-    for (const block of blocks) {
-      const scenario = byName[block];
-      const knock = await runDispo('closer', scenario, knockBody('closer', scenario));
-      const status = await runDispo('closer', scenario, knockBody('closer', scenario, {
-        status: 'interested',
-        disposition: 'Interested',
-      }));
-      const notes = await runDispo('closer', scenario, {
-        draftId: `draft-shape-${block}-notes`,
-        leadId: 'ghl_opp1',
-        kind: 'notes',
-        actionAt: ACTION,
-        collection: 'hotLeads',
-        notes: 'new note',
-        baseNotes: 'server copy',
-      });
-      const claim = await runClaim('closer', scenario, 'claim');
-      const release = await runClaim('closer', scenario, 'release');
-      for (const [label, outcome] of [
-        ['knock', knock.result],
-        ['status', status.result],
-        ['notes', notes.result],
-        ['claim', claim.result],
-        ['release', release.result],
-      ] as const) {
-        assert.equal(outcome.status, 403, `${block} ${label}`);
-        assert.deepEqual(Object.keys(outcome.body), ['ok', 'error', 'reasonCode', 'dispoBlock'], `${block} ${label}`);
-        assert.deepEqual(outcome.body, {
-          ok: false,
-          error: 'forbidden',
-          reasonCode: 'out_of_territory',
-          dispoBlock: block,
-        }, `${block} ${label}`);
-        assert.equal(outcome.body.reasonCode, 'out_of_territory', `${block} ${label}`);
-        assert.notEqual(outcome.body.reasonCode, block, `${block} ${label}`);
+    // A setter who can see 3PL (variant B) is still territory-gated. Closers are not.
+    await withHotLeadRoles(HOT_LEAD_ROLE_SETS.B, async () => {
+      for (const block of blocks) {
+        const scenario = byName[block];
+        const knock = await runDispo('setter', scenario, knockBody('setter', scenario));
+        const status = await runDispo('setter', scenario, knockBody('setter', scenario, {
+          status: 'interested',
+          disposition: 'Interested',
+        }));
+        const notes = await runDispo('setter', scenario, {
+          draftId: `draft-shape-${block}-notes`,
+          leadId: 'ghl_opp1',
+          kind: 'notes',
+          actionAt: ACTION,
+          collection: 'hotLeads',
+          notes: 'new note',
+          baseNotes: 'server copy',
+        });
+        const claim = await runClaim('setter', scenario, 'claim');
+        const release = await runClaim('setter', scenario, 'release');
+        for (const [label, outcome] of [
+          ['knock', knock.result],
+          ['status', status.result],
+          ['notes', notes.result],
+          ['claim', claim.result],
+          ['release', release.result],
+        ] as const) {
+          assert.equal(outcome.status, 403, `${block} ${label}`);
+          assert.deepEqual(Object.keys(outcome.body), ['ok', 'error', 'reasonCode', 'dispoBlock'], `${block} ${label}`);
+          assert.deepEqual(outcome.body, {
+            ok: false,
+            error: 'forbidden',
+            reasonCode: 'out_of_territory',
+            dispoBlock: block,
+          }, `${block} ${label}`);
+          assert.equal(outcome.body.reasonCode, 'out_of_territory', `${block} ${label}`);
+          assert.notEqual(outcome.body.reasonCode, block, `${block} ${label}`);
+        }
       }
-    }
+    });
   });
 
   it('replays a stored receipt after the territory is removed', async () => {
@@ -546,8 +550,10 @@ describe('3PL territory gate', () => {
     const outside = scenarios.find((scenario) => scenario.name === 'outside');
     assert.ok(outside);
     const hot = await runDispo('closer', outside, knockBody('closer', outside));
-    assert.equal(hot.result.status, 403);
-    assert.equal(hot.result.body.dispoBlock, 'outside_territory');
+    assert.equal(hot.result.status, 200, JSON.stringify(hot.result.body));
+    assert.equal(hot.result.body.result, 'applied');
+    assert.equal(hot.result.body.dispoBlock, undefined);
+    assert.equal(hot.db.docs.get('hotLeads/ghl_opp1')?.status, 'not-home');
     assert.equal(hot.db.docs.get('leads/lead-1'), undefined);
 
     const db = new Mem();
@@ -601,7 +607,8 @@ describe('3PL territory gate', () => {
       deps: { ...deps, db: unownedDb, rateLimitStore: new Map() },
     });
     // Nov 18 2026 (knockAnywhere.ts): a closer's knock on an ordinary lead outside every territory is
-    // applied; the 3PL pin above stays gated. A setter keeps the old out_of_territory refusal.
+    // applied. Dec 1 2026: a closer's 3PL knock outside territory is applied too. A setter keeps the
+    // old out_of_territory refusal on ordinary leads.
     assert.equal(unowned.status, 200, JSON.stringify(unowned.body));
     assert.equal(unowned.body.result, 'applied');
 
@@ -689,7 +696,7 @@ describe('3PL territory gate', () => {
     assert.equal(goodMap.status, 200);
     assert.equal((goodMap.body.capabilities as { territoryGate: boolean }).territoryGate, true);
     const hotLeads = goodMap.body.hotLeads as Array<{ id: string; canDispo: boolean; dispoBlock: string | null; lat: number; lng: number }>;
-    assert.equal(calls.length, 1);
+    assert.equal(calls.length, 0, 'a closer can dispo every visible 3PL, so the map does not read territories');
     assert.ok(hotLeads.length >= 3);
     for (const pin of hotLeads) {
       const scenario = {
@@ -723,8 +730,9 @@ describe('3PL territory gate', () => {
       },
     });
     assert.equal(one.status, 200);
-    assert.equal((one.body.hotLead as { canDispo: boolean }).canDispo, false);
-    assert.equal((one.body.hotLead as { dispoBlock: string }).dispoBlock, 'no_coords');
+    assert.equal((one.body.hotLead as { canDispo: boolean }).canDispo, true);
+    assert.equal((one.body.hotLead as { dispoBlock: string | null }).dispoBlock, null);
+    assert.equal(calls.length, 0);
   });
 
   it('keeps leads and allowed hot-lead write payloads identical to base', async () => {
@@ -874,52 +882,77 @@ describe('3PL territory gate', () => {
   });
 });
 
-describe('3PL counts-only knocks (territory mode)', () => {
+describe('3PL closer knocks outside territory', () => {
   const blocked: Array<[string, string]> = [
     ['outside', 'outside_territory'],
     ['no-territory', 'no_territory'],
     ['truncated', 'territory_unknown'],
     ['no-coords', 'no_coords'],
   ];
-  for (const [name, block] of blocked) {
-    it(`${block}: the pin is untouched, the knock is a counts-only event`, async () => {
+  for (const [name] of blocked) {
+    it(`closer ${name}: the knock is applied and counts like an in-territory 3PL knock`, async () => {
       const scenario = scenarios.find((item) => item.name === name) as Scenario;
       const body = knockBody('closer', scenario);
       const { result, db } = await runDispo('closer', scenario, body, { mode: 'territory' });
       assert.equal(result.status, 200, JSON.stringify(result.body));
-      assert.deepEqual(result.body, {
-        ok: true,
-        draftId: body.draftId,
-        result: 'counted_only',
-        duplicate: false,
-        eventId: `uid-closer_${body.draftId}`,
-        actionAt: ACTION,
-        owner: null,
-        owners: [],
-      });
-      assert.equal(db.patches.length, 0);
-      const event = db.creates.find((row) => row.path.startsWith('fieldKnockEvents/'));
-      assert.ok(event);
-      const data = event.data as Record<string, unknown>;
+      assert.equal(result.body.result, 'applied');
+      assert.equal(result.body.reasonCode, undefined);
+      assert.equal('eventId' in result.body, false);
+      assert.equal(db.patches.length, 1, 'the pin is updated');
+      const events = db.creates.filter((row) => row.path.startsWith('fieldKnockEvents/'));
+      assert.equal(events.length, 1);
+      assert.equal(events[0].path, `fieldKnockEvents/uid-closer_${body.draftId}`);
+      const data = events[0].data as Record<string, unknown>;
       assert.equal(data.collection, 'hotLeads');
-      assert.equal(data.reason, 'out_of_territory');
-      assert.equal(data.dispoBlock, block);
+      assert.equal(data.reason, 'closer');
       assert.equal(data.leadId, 'ghl_opp1');
       assert.equal(data.uid, 'uid-closer');
-      assert.ok(db.creates.some((row) => row.path === `fieldDispoReceipts/uid-closer_${body.draftId}`));
+      assert.equal(data.effectiveOwnerId, 'uid-closer');
+      assert.equal(data.ownerSource, 'gate');
+      assert.equal(data.dispositionId, 'not-home');
+      const ledger = ledgerFromFieldEvents([{ ...data, actionAt: { toMillis: () => Date.parse(ACTION) } }]);
+      assert.deepEqual(ledger.map((event) => event.key), [`ghl_opp1|uid-closer|not-home|${Date.parse(ACTION)}`]);
     });
   }
 
-  it('legacy (no flag doc) keeps the 403 and writes nothing; notes stay 403 in territory mode', async () => {
+  it('a setter still cannot knock a 3PL, and a non-closer field rep outside territory is still refused', async () => {
+    const scenario = scenarios.find((item) => item.name === 'outside') as Scenario;
+    const denied = await runDispo('setter', scenario, knockBody('setter', scenario), { mode: 'territory' });
+    assert.equal(denied.result.status, 403);
+    assert.equal(denied.result.body.reasonCode, 'permission_denied');
+    assert.equal(denied.db.patches.length, 0);
+    assert.equal(denied.db.creates.length, 0);
+    await withHotLeadRoles(HOT_LEAD_ROLE_SETS.B, async () => {
+      const gated = await runDispo('setter', scenario, knockBody('setter', scenario));
+      assert.equal(gated.result.status, 403);
+      assert.deepEqual(gated.result.body, {
+        ok: false,
+        error: 'forbidden',
+        reasonCode: 'out_of_territory',
+        dispoBlock: 'outside_territory',
+      });
+      assert.equal(gated.db.patches.length, 0);
+      const counted = await runDispo('setter', scenario, knockBody('setter', scenario, { draftId: 'draft-setter-count' }), { mode: 'territory' });
+      assert.equal(counted.result.body.result, 'counted_only');
+      assert.equal(counted.db.patches.length, 0);
+      const event = counted.db.creates.find((row) => row.path.startsWith('fieldKnockEvents/'));
+      assert.equal((event?.data as Record<string, unknown> | undefined)?.reason, 'out_of_territory');
+    });
+  });
+
+  it('legacy (no flag doc) applies a closer knock outside territory and writes no event; notes land', async () => {
     const scenario = scenarios.find((item) => item.name === 'outside') as Scenario;
     const legacy = await runDispo('closer', scenario, knockBody('closer', scenario));
-    assert.equal(legacy.result.status, 403);
-    assert.equal(legacy.db.creates.length, 0);
+    assert.equal(legacy.result.status, 200, JSON.stringify(legacy.result.body));
+    assert.equal(legacy.result.body.result, 'applied');
+    assert.equal(legacy.db.creates.some((row) => row.path.startsWith('fieldKnockEvents/')), false);
+    assert.equal(legacy.db.docs.get('hotLeads/ghl_opp1')?.status, 'not-home');
     const notes = await runDispo('closer', scenario, {
       draftId: 'draft-notes-x', leadId: 'ghl_opp1', kind: 'notes', actionAt: ACTION, collection: 'hotLeads', notes: 'n', baseNotes: 'server copy',
     }, { mode: 'territory' });
-    assert.equal(notes.result.status, 403);
-    assert.equal(notes.db.creates.length, 0);
+    assert.equal(notes.result.status, 200, JSON.stringify(notes.result.body));
+    assert.equal(notes.result.body.result, 'applied');
+    assert.equal(notes.db.docs.get('hotLeads/ghl_opp1')?.notes, 'n');
   });
 
   it('an allowed 3PL knock inside the territory is still applied (same response), and also counts once as an event', async () => {
@@ -968,9 +1001,12 @@ describe('3PL counts-only knocks (territory mode)', () => {
       }
       assert.deepEqual(labels, { inside: 'in_territory', outside: 'staff', 'no-territory': 'staff', truncated: 'staff' }, role);
     }
-    // A rep is never labelled staff.
+    // A rep is never labelled staff. Inside stays in_territory; outside is the closer label.
     const rep = await runDispo('closer', byName('inside'), knockBody('closer', byName('inside')), { mode: 'territory' });
     assert.equal((rep.db.creates.find((row) => row.path.startsWith('fieldKnockEvents/'))?.data as Record<string, unknown>).reason, 'in_territory');
+    const away = await runDispo('closer', byName('outside'), knockBody('closer', byName('outside')), { mode: 'territory' });
+    assert.equal(away.result.body.result, 'applied');
+    assert.equal((away.db.creates.find((row) => row.path.startsWith('fieldKnockEvents/'))?.data as Record<string, unknown>).reason, 'closer');
   });
 
   it("staff flag OFF: no territory read at all and no event (unchanged)", async () => {

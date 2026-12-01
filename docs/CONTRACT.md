@@ -27,11 +27,11 @@ Each map pin, and `hotLead` from `mode=one` (`GET /api/hot-leads?id=`), includes
 - `canDispo: boolean`
 - `dispoBlock: null | 'outside_territory' | 'no_territory' | 'territory_unknown' | 'no_coords'`
 
-Staff (manager, admin) are always `canDispo: true` and `dispoBlock: null`. For everyone else, those two fields are the same decision the write routes would make. The map loads the caller's territories once per request. `GET` never returns 403 because of territory.
+Staff (manager, admin) and solar consultants (`closer` only) are always `canDispo: true` and `dispoBlock: null`. The map does not load their territories for that decision. For everyone else, those two fields are the same decision the write routes would make, and the map loads the caller's territories once per request. `GET` never returns 403 because of territory.
 
 ## C4. Territory gate
 
-The server is the only authority. The test is the pin's lat/lng on the `hotLeads` document, not the rep's GPS. It applies to every 3PL write: knock, disposition, notes, claim, and release. Managers and admins bypass it. Everyone else:
+The server is the only authority. The test is the pin's lat/lng on the `hotLeads` document, not the rep's GPS. It applies to every 3PL write: knock, disposition, notes, claim, and release. Managers, admins, and solar consultants (`closer` only) bypass it, so a closer's knock outside every assigned territory is applied and counted like an in-territory closer 3PL knock. Setters stay excluded in variant A. A setter who can see a 3PL is still territory-gated. The out-of-area GPS flag is unchanged. Everyone else:
 
 1. Load `territories` where `userId == uid`, limit 200.
 2. If that read is truncated (200 or more docs): `dispoBlock` `territory_unknown`.

@@ -12,8 +12,11 @@
  * the closer does not own an extra fieldKnockEvents row (reason 'closer') is
  * written too. Closers skip the foreign-territory popup (popupExemptFor) and
  * see every rep's pins in the mobile map viewport (others' rows contact-redacted
- * outside their own territories). Unchanged: the out_of_area GPS flag, claims,
- * the 3PL (`hotLeads`) territory gate, setters, staff.
+ * outside their own territories). Evan, Dec 1 2026: a closer also skips the
+ * 3PL (`hotLeads`) territory gate, the same way staff do, on knock, notes,
+ * claim, release, and the canDispo read. The knock lands and counts like an
+ * in-territory closer 3PL knock. Unchanged: the out_of_area GPS flag, setters,
+ * staff, and regular-lead ownership.
  *
  * Shared by server and client code. Keep it dependency-free.
  */
