@@ -25,7 +25,7 @@ function snap(rows: Row[]) {
 function query(rows: Row[]) {
   let out = rows;
   const q: any = {
-    where: (f: string, _op: string, v: unknown) => { out = out.filter((r) => (f === '__name__' ? r.id === v : r.data[f] === v)); return q; },
+    where: (f: string, op: string, v: unknown) => { out = out.filter((r) => (op === 'in' ? (v as unknown[]).includes(r.data[f]) : f === '__name__' ? r.id === v : r.data[f] === v)); return q; },
     select: () => q, limit: () => q,
     get: async () => snap(out),
     doc: (id: string) => ({ get: async () => { const r = rows.find((x) => x.id === id); return { exists: !!r, data: () => r?.data }; } }),
@@ -67,5 +67,22 @@ describe('/api/team-areas exposure', () => {
       };
       assert.deepEqual(leaked, { otherTeamTerritories: 0, leadIds: 0, othersLocations: 0 }, `${uid}: ${JSON.stringify(body).slice(0, 400)}`);
     }
+  });
+});
+
+describe('A-09 scope after the fix', () => {
+  it('a manager sees their own team only, an admin sees all, none of them get leadIds or currentLocation', async () => {
+    USERS.push({ id: 'adminX', data: { name: 'Ada Admin', role: 'admin', team: 'HQ' } });
+    TERRS.push({ id: 'tA', data: { userId: 'setter', userName: 'Sam', polygon: [{ lat: 40, lng: -83 }, { lat: 40, lng: -82.9 }, { lat: 40.1, lng: -82.9 }], leadIds: ['x'] } });
+    const mgr = await (await GET(req('mgrB'))).json();
+    assert.deepEqual(mgr.territories.map((t: any) => t.userId), ['repB']);
+    const admin = await (await GET(req('adminX', true))).json();
+    assert.deepEqual(admin.territories.map((t: any) => t.userId).sort(), ['repB', 'setter']);
+    for (const body of [mgr, admin]) {
+      assert.equal(body.territories.flatMap((t: any) => t.leadIds).length, 0);
+      assert.equal(body.members.some((m: any) => USERS.some((u) => u.id === m.id && (u.data.currentLocation as any)?.lat === m.lat)), false);
+    }
+    const test = await (await GET(req('testAcct'))).json();
+    assert.deepEqual(test, { territories: [], members: [] });
   });
 });
