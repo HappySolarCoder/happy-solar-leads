@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { enqueueTerritoryAssignment, territoryQueueReady } from "./territoryQueue";
-import { territoryV2, validTerritoryId } from "./territoryManagementV2";
+import { territoryErrorCode, territoryV2, validTerritoryId } from "./territoryManagementV2";
 import { createHash } from "node:crypto";
 import { type DocumentSnapshot } from "firebase-admin/firestore";
 import type { adminAuth, adminDb } from "../firebase-admin";
@@ -69,13 +69,11 @@ export function createTerritoryHandlers(dependencies: {
   function errorResponse(error: unknown) {
     const e = error as { status?: number; message?: string };
     if (!e.status) console.error("[territory-management]", error);
+    const status = e.status || 500;
+    const message = e.status ? e.message! : "Territories could not be saved. Check your connection and retry.";
     return NextResponse.json(
-      {
-        error: e.status
-          ? e.message
-          : "Territories could not be saved. Check your connection and retry.",
-      },
-      { status: e.status || 500, headers: { "Cache-Control": "no-store" } }
+      { error: message, code: territoryErrorCode(status, message) },
+      { status, headers: { "Cache-Control": "no-store" } }
     );
   }
   function serialize(doc: DocumentSnapshot, summary = false) {
@@ -97,6 +95,17 @@ export function createTerritoryHandlers(dependencies: {
     try {
       const actor = await actorFor(req),
         db = adminDb();
+      const versionOf = req.nextUrl.searchParams.get("version");
+      if (versionOf) {
+        // One territory's current version, for Undo and stale checks: two point reads, no collection scan.
+        if (!validTerritoryId(versionOf)) fail("Choose a territory.");
+        let doc = await db.collection("territories").doc(versionOf).get(), archived = false;
+        if (!doc.exists) { doc = await db.collection("archived_territories").doc(versionOf).get(); archived = doc.exists; }
+        if (!doc.exists) fail("This territory is no longer available. Refresh your list.", 404);
+        const d = doc.data()!;
+        if (!inManagerTeam(actor, member(await db.collection("users").doc(d.userId).get()))) fail("This territory belongs to another team.", 403);
+        return NextResponse.json({ id: doc.id, version: version(doc), archived, assignment: d.assignment ? { id: d.assignment.id, done: d.assignment.done, changed: d.assignment.changed, blocked: d.assignment.blocked || null } : null }, { headers: { "Cache-Control": "no-store" } });
+      }
       const [people, areas] = await Promise.all([
         db.collection("users").get(),
         db.collection("territories").get(),
@@ -108,7 +117,7 @@ export function createTerritoryHandlers(dependencies: {
       return NextResponse.json(
         {
           actor,
-          capabilities: {pagedAssignments: true, backgroundAssignments: queue.ready()},
+          capabilities: {pagedAssignments: true, backgroundAssignments: queue.ready(), undo: true, restore: true},
           members: allMembers.filter((m) => scope.has(m.id)),
           territories: areas.docs
             .filter((d) => !d.data().archived && scope.has(d.data().userId))
@@ -171,7 +180,7 @@ export function createTerritoryHandlers(dependencies: {
           progress = (await territoryV2(db, actor, { action: "continue-assignment", id: body.id, operationId: body.requestId })) as typeof progress;
         return NextResponse.json({ success: true, id: body.id, changed: progress.changed, skipped: progress.skipped, done: progress.done, ...(progress.done ? {} : { resumeRequired: true, operationId: progress.operationId }) }, { headers: { "Cache-Control": "no-store" } });
       }
-      if (["preview-v2", "begin-assignment", "continue-assignment"].includes(action)) {
+      if (["preview-v2", "begin-assignment", "continue-assignment", "undo-assignment", "restore"].includes(action)) {
         return NextResponse.json(await territoryV2(db, actor, body), {headers:{"Cache-Control":"no-store"}});
       }
       if (

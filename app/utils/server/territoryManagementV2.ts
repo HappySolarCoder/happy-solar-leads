@@ -1,5 +1,5 @@
 import type { TerritoryPoint } from '@/app/types/territory';
-import { FieldPath, type Firestore, type DocumentSnapshot, type Query } from 'firebase-admin/firestore';
+import { FieldPath, FieldValue, type Firestore, type DocumentSnapshot, type Query } from 'firebase-admin/firestore';
 import { createHash } from 'node:crypto';
 import { assignableTerritoryLead, inManagerTeam, insideTerritory, mayManageTerritories, mayReceiveTerritory, polygonsOverlap, territoryBounds, validateNewTerritoryPolygon, validateTerritoryPolygon, type TerritoryMember } from '../territoryManager';
 import { assignmentStamp } from '../territoryAssigneeHistory';
@@ -21,6 +21,23 @@ type Operation = {
     scanned: number;
     done: boolean;
 };
+/** Stable machine-readable reason for an error response. The `error` text is unchanged (14.31 phones match it). */
+export function territoryErrorCode(status: number, message: string): string {
+    if (status === 401) return 'sign_in';
+    if (/Choose a rep/.test(message)) return 'rep_required';
+    if (/overlaps a saved (territory|area)/.test(message)) return 'overlap';
+    if (/already used for another assignment/.test(message)) return 'request_conflict';
+    if (/backend configuration/.test(message)) return 'background_unavailable';
+    if (/Unknown territory action/.test(message)) return 'unknown_action';
+    if (/Resume the unfinished|Finish the unfinished/.test(message)) return 'unfinished_assignment';
+    if (/already undone|nothing to restore/i.test(message)) return 'nothing_to_undo';
+    if (/permissions changed/.test(message)) return 'permissions_changed';
+    if (status === 403 && /Only approved managers/.test(message)) return 'not_manager';
+    if (status === 403 && /team|rep/i.test(message)) return 'not_in_team';
+    if (status === 409 && /changed|Refresh|no longer available|already exists/.test(message)) return 'stale_version';
+    if (status === 400 || (status === 409 && /boundary is damaged/.test(message))) return 'validation';
+    return status >= 500 ? 'server_error' : 'conflict';
+}
 function fail(message: string, status = 400): never { throw Object.assign(new Error(message), { status }); }
 /** New boundaries get the strict rules (3-80 corners, no repeats, no crossings). */
 function strictPolygon(value: unknown): TerritoryPoint[] {
@@ -130,6 +147,10 @@ export async function territoryV2(db: Firestore, actor: TerritoryMember, body: R
             return progress(id, operation);
         });
     }
+    if (action === 'undo-assignment')
+        return undoAssignment(db, actor, body);
+    if (action === 'restore')
+        return restoreTerritory(db, actor, body);
     if (action !== 'continue-assignment')
         fail('Unknown territory action.');
     const initial = await ref.get(), starting = initial.data(), op = starting?.assignment as Operation | undefined;
@@ -170,12 +191,153 @@ export async function territoryV2(db: Firestore, actor: TerritoryMember, body: R
                 skipped++;
                 continue;
             }
-            tx.update(doc.ref, { assignedTo: target.id, assignedAt: new Date().toISOString(), autoAssigned: false, ...(lead.status === 'unclaimed' ? { status: 'assigned' } : {}), ...(lead.assignedTo ? { lastAssignedTo: lead.assignedTo } : {}), territoryAssignedBy: actor.id, territoryId: id });
+            tx.update(doc.ref, { assignedTo: target.id, assignedAt: new Date().toISOString(), autoAssigned: false, ...(lead.status === 'unclaimed' ? { status: 'assigned' } : {}), ...(lead.assignedTo ? { lastAssignedTo: lead.assignedTo } : {}), territoryAssignedBy: actor.id, territoryId: id, priorAssignedTo: lead.assignedTo ?? null, priorStatus: lead.status ?? null });
             changed++;
         }
         const next: Operation = { ...current, cursor: nextCursor(page.docs) || current.cursor, changed: current.changed + changed, skipped: current.skipped + skipped, scanned: current.scanned + page.size, done: page.size < TERRITORY_PAGE_SIZE };
         const metadata = { assignment: next, updatedAt: new Date().toISOString(), updatedBy: actor.id };
         tx.update(ref, next.done ? { ...metadata, userId: target.id, userName: target.name, userColor: target.color, leadIds: [], leadCount: next.changed, lastChangedCount: next.changed, ...(next.kind === 'transfer' && data!.userId !== target.id ? assignmentStamp(data!.assignmentHistory, target.id, actor.id) : {}) } : metadata);
         return progress(id, next);
+    });
+}
+
+/** Pages one undo call may run (200 pins each). The client repeats the same request until done. */
+const UNDO_PAGES_PER_CALL = 10;
+type UndoOperation = { id: string; of: string; kind: 'create' | 'transfer'; fromId: string; targetId: string; actorId: string; cursor: Cursor | null; changed: number; scanned: number; done: boolean };
+const undoProgress = (id: string, u: UndoOperation, extra: Record<string, unknown> = {}) => ({ success: true, id, operationId: u.id, changed: u.changed, scanned: u.scanned, done: u.done, ...extra });
+
+/** Undo the last finished create or transfer of a territory: put every still-unworked pin back where it was
+ * (using the prior owner and status recorded when it moved), then remove (create) or hand back (transfer) the boundary.
+ * Idempotent per requestId, version-checked on the first call, and resumable. */
+async function undoAssignment(db: Firestore, actor: TerritoryMember, body: Record<string, any>) {
+    if (!/^[\da-f-]{36}$/i.test(String(body.requestId)))
+        fail('Invalid undo request.');
+    const id = String(body.id), ref = db.collection('territories').doc(id), archivedRef = db.collection('archived_territories').doc(id);
+    const begun = await db.runTransaction(async (tx) => {
+        const freshActor = person(await tx.get(db.collection('users').doc(actor.id)));
+        if (!mayManageTerritories(freshActor))
+            fail('Your territory permissions changed.', 403);
+        const snap = await tx.get(ref);
+        if (!snap.exists) {
+            const archived = (await tx.get(archivedRef)).data();
+            if (archived?.undo && archived.undo.id === body.requestId && archived.undo.done)
+                return { replay: undoProgress(id, archived.undo, { replayed: true }) };
+            return fail('This territory is no longer available. Refresh your list.', 409);
+        }
+        const data = snap.data()!;
+        if (data.archived)
+            fail('This territory is no longer available. Refresh your list.', 409);
+        const owner = person(await tx.get(db.collection('users').doc(data.userId)));
+        if (!inManagerTeam(freshActor, owner))
+            fail('This territory belongs to another team.', 403);
+        if (data.undo?.id === body.requestId)
+            return { replay: data.undo.done ? undoProgress(id, data.undo, { replayed: true }) : null };
+        if (!data.assignment || !data.assignment.done)
+            fail('Finish the unfinished assignment before undoing it.', 409);
+        if (data.undo?.done && data.undo.of === data.assignment.id)
+            fail('This assignment was already undone.', 409);
+        if (revision(snap) !== body.version)
+            fail('This territory changed. Refresh before undoing.', 409);
+        if (data.assignment.fromId && !inManagerTeam(freshActor, person(await tx.get(db.collection('users').doc(data.assignment.fromId)))))
+            fail('This territory belongs to another team.', 403);
+        const undo: UndoOperation = { id: body.requestId, of: data.assignment.id, kind: data.assignment.kind, fromId: data.assignment.fromId || '', targetId: data.userId, actorId: actor.id, cursor: null, changed: 0, scanned: 0, done: false };
+        tx.update(ref, { undo, updatedAt: new Date().toISOString(), updatedBy: actor.id });
+        return { replay: null };
+    });
+    if (begun.replay)
+        return begun.replay;
+    for (let page = 0; page < UNDO_PAGES_PER_CALL; page++) {
+        const initial = (await ref.get()).data();
+        const op = initial?.undo as UndoOperation | undefined;
+        if (!op || op.id !== body.requestId)
+            fail('The territory changed. Refresh before continuing.', 409);
+        if (op.done)
+            return undoProgress(id, op);
+        const polygon = storedPolygon(initial!.polygon);
+        const result = await scan(db, polygon, op.cursor).get();
+        const outcome = await db.runTransaction(async (tx) => {
+            const freshActor = person(await tx.get(db.collection('users').doc(actor.id)));
+            const fresh = await tx.get(ref), data = fresh.data(), current = data?.undo as UndoOperation | undefined;
+            if (!mayManageTerritories(freshActor))
+                fail('Your territory permissions changed.', 403);
+            if (!current || current.id !== op.id || data?.archived)
+                fail('The territory changed. Refresh before continuing.', 409);
+            if (current.done || JSON.stringify(current.cursor) !== JSON.stringify(op.cursor))
+                return current;
+            const docs = result.docs.length ? await tx.getAll(...result.docs.map(d => d.ref)) : [];
+            // Every read happens before the first write.
+            const back = current.kind === 'transfer' ? person(await tx.get(db.collection('users').doc(current.fromId))) : null;
+            const now = new Date().toISOString();
+            let changed = 0;
+            for (const doc of docs) {
+                const lead = doc.data();
+                if (!lead || lead.territoryId !== id || lead.assignedTo !== current.targetId || !insideTerritory(lead.lat, lead.lng, polygon) || !assignableTerritoryLead(lead, current.targetId))
+                    continue;
+                if (current.kind === 'transfer')
+                    tx.update(doc.ref, { assignedTo: current.fromId, assignedAt: now, lastAssignedTo: current.targetId, territoryAssignedBy: actor.id, priorAssignedTo: FieldValue.delete(), priorStatus: FieldValue.delete() });
+                else {
+                    const prior = lead.priorAssignedTo ?? null;
+                    tx.update(doc.ref, { assignedTo: prior ?? FieldValue.delete(), assignedAt: prior ? now : FieldValue.delete(), status: lead.priorStatus ?? (lead.status === 'assigned' ? 'unclaimed' : lead.status), territoryId: FieldValue.delete(), territoryAssignedBy: FieldValue.delete(), priorAssignedTo: FieldValue.delete(), priorStatus: FieldValue.delete(), autoAssigned: FieldValue.delete() });
+                }
+                changed++;
+            }
+            const next: UndoOperation = { ...current, cursor: nextCursor(result.docs) || current.cursor, changed: current.changed + changed, scanned: current.scanned + result.size, done: result.size < TERRITORY_PAGE_SIZE };
+            if (!next.done) {
+                tx.update(ref, { undo: next, updatedAt: now, updatedBy: actor.id });
+                return next;
+            }
+            if (next.kind === 'create') {
+                tx.set(archivedRef, { ...data, undo: next, archived: true, undone: true, updatedAt: now, updatedBy: actor.id });
+                tx.delete(ref);
+            }
+            else {
+                tx.update(ref, { undo: next, userId: back!.id, userName: back!.name, userColor: back!.color, leadCount: Math.max(0, (data!.leadCount || 0)), updatedAt: now, updatedBy: actor.id, ...assignmentStamp(data!.assignmentHistory, back!.id, actor.id) });
+            }
+            return next;
+        });
+        if (outcome.done)
+            return undoProgress(id, outcome);
+    }
+    return undoProgress(id, ((await ref.get()).data()?.undo || { id: body.requestId, of: '', kind: 'create', fromId: '', targetId: '', actorId: actor.id, cursor: null, changed: 0, scanned: 0, done: false }) as UndoOperation);
+}
+
+/** Bring an archived (deleted or undone) territory back. If it was undone, its pins are re-assigned through the normal
+ * paged path (`done:false` + operationId; continue-assignment finishes it). Overlaps are refused like a new create. */
+async function restoreTerritory(db: Firestore, actor: TerritoryMember, body: Record<string, any>) {
+    if (!/^[\da-f-]{36}$/i.test(String(body.requestId)))
+        fail('Invalid restore request.');
+    const id = String(body.id), ref = db.collection('territories').doc(id), archivedRef = db.collection('archived_territories').doc(id);
+    return db.runTransaction(async (tx) => {
+        const freshActor = person(await tx.get(db.collection('users').doc(actor.id)));
+        if (!mayManageTerritories(freshActor))
+            fail('Your territory permissions changed.', 403);
+        const archivedSnap = await tx.get(archivedRef), live = await tx.get(ref);
+        if (!archivedSnap.exists) {
+            if (live.exists && live.data()?.restore?.id === body.requestId)
+                return live.data()!.assignment && !live.data()!.assignment.done ? progress(id, live.data()!.assignment) : { success: true, id, operationId: body.requestId, changed: 0, skipped: 0, scanned: 0, done: true, replayed: true };
+            return fail('There is nothing to restore for this territory.', 409);
+        }
+        if (live.exists)
+            fail('This territory already exists. Refresh your list.', 409);
+        if (revision(archivedSnap) !== body.version)
+            fail('This territory changed. Refresh before restoring.', 409);
+        const data = archivedSnap.data()!;
+        const owner = person(await tx.get(db.collection('users').doc(data.userId)));
+        if (!inManagerTeam(freshActor, owner))
+            fail('This territory belongs to another team.', 403);
+        if (!mayReceiveTerritory(owner))
+            fail('Choose an active rep on your team.', 403);
+        const polygon = storedPolygon(data.polygon);
+        const areas = await tx.get(db.collection('territories'));
+        if (areas.docs.some(d => !d.data().archived && Array.isArray(d.data().polygon) && polygonsOverlap(polygon, d.data().polygon)))
+            fail('This boundary overlaps a saved territory. Adjust the boundary before assigning.', 409);
+        const reassign = data.undone === true;
+        const now = new Date().toISOString();
+        const operation: Operation | null = reassign ? { id: body.requestId, kind: 'create', actorId: actor.id, targetId: owner.id, fromId: '', cursor: null, changed: 0, skipped: 0, scanned: 0, done: false } : null;
+        const { archived: _a, undone: _u, undo: _undo, lastOperation: _l, lastOperationBy: _lb, lastOperationHash: _lh, ...kept } = data;
+        void _a; void _u; void _undo; void _l; void _lb; void _lh;
+        tx.create(ref, { ...kept, userId: owner.id, userName: owner.name, userColor: owner.color, polygon, restore: { id: body.requestId, by: actor.id, at: now }, ...(operation ? { assignment: operation, assignmentHash: `restore:${body.requestId}` } : {}), updatedAt: now, updatedBy: actor.id });
+        tx.delete(archivedRef);
+        return operation ? progress(id, operation) : { success: true, id, operationId: body.requestId, changed: 0, skipped: 0, scanned: 0, done: true };
     });
 }
