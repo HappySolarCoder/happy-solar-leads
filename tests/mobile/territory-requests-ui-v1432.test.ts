@@ -55,12 +55,12 @@ describe('where the entry points live', () => {
     assert.match(read('app/mobile/territories/requests/model.ts'), /\/api\/territory-requests\?status=pending&limit=50/);
     assert.match(read('app/mobile/territories/requests/RequestReviewScreen.tsx'), /setError\(e instanceof Error/);
   });
-  it('requesters create through POST /api/territory-requests, never straight to Firestore (client create is denied in rules)', () => {
+  it('requesters create and list through /api/territory-requests, never straight to Firestore (client create is denied in rules)', () => {
     const model = read('app/mobile/territories/requests/model.ts');
     assert.match(model, /createRequestOnServer\(input, \{ token \}\)/);
-    assert.doesNotMatch(model, /setDoc|addDoc|updateDoc|deleteDoc|serverTimestamp/);
-    assert.match(model, /limit\(MY_REQUESTS_LIMIT\)/);
-    assert.match(model, /where\("requesterUid", "==", user\.id\)/);
+    assert.match(model, /\/api\/territory-requests\?mine=1/);
+    assert.doesNotMatch(model, /setDoc|addDoc|updateDoc|deleteDoc|serverTimestamp|firebase\/firestore/);
+    assert.doesNotMatch(model, /getDocs|collection\(/);
   });
   it('the screen has no "Pull to retry" text; the list error has a Try again control', () => {
     const screen = read('app/mobile/territories/requests/RequestTerritoryScreen.tsx');
@@ -68,9 +68,37 @@ describe('where the entry points live', () => {
     assert.match(screen, /Try again/);
     assert.doesNotMatch(screen, /permission-denied/);
   });
-  it('the screen checks offline before sending and saves the attempt before the request goes out', () => {
+  it('the screen checks offline with isDeviceOnline before sending and saves the attempt before the request goes out', () => {
     const screen = read('app/mobile/territories/requests/RequestTerritoryScreen.tsx');
-    assert.ok(screen.indexOf('navigator.onLine === false') < screen.indexOf('beginAttempt('));
+    assert.match(screen, /isDeviceOnline/);
+    assert.doesNotMatch(screen, /navigator\.onLine/);
+    assert.ok(screen.indexOf('!isDeviceOnline()') < screen.indexOf('beginAttempt('));
     assert.ok(screen.indexOf('beginAttempt(') < screen.indexOf('await api.create('));
+  });
+});
+
+describe('territory screens do not import Firestore or call fetch directly', () => {
+  it('walks every file under app/mobile/territories/', () => {
+    const { readdirSync, readFileSync, statSync } = require('node:fs') as typeof import('node:fs');
+    const { join } = require('node:path') as typeof import('node:path');
+    const dir = new URL('../../app/mobile/territories', import.meta.url);
+    const { fileURLToPath } = require('node:url') as typeof import('node:url');
+    const root = fileURLToPath(dir);
+    const files: string[] = [];
+    const walk = (current: string) => {
+      for (const name of readdirSync(current)) {
+        const full = join(current, name);
+        if (statSync(full).isDirectory()) walk(full);
+        else if (/\.(ts|tsx)$/.test(name)) files.push(full);
+      }
+    };
+    walk(root);
+    assert.ok(files.length > 5);
+    for (const file of files) {
+      const text = readFileSync(file, 'utf8');
+      assert.equal(text.includes('firebase/firestore'), false, file);
+      assert.equal(text.includes('@/app/utils/territories'), false, file);
+      assert.equal(/fetch\(/.test(text), false, file);
+    }
   });
 });

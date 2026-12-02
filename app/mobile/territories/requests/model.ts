@@ -1,7 +1,6 @@
-import { collection, getDocs, limit, orderBy, query, where, type Firestore } from "firebase/firestore";
 import type { TerritoryPoint } from "@/app/types/territory";
-import { apiFetch } from "@/app/utils/apiFetch";
-import { TERRITORY_REQUESTS, requesterStatus, type RequesterStatus } from "@/app/utils/territoryRequests";
+import { apiFetch as requestApi } from "@/app/utils/apiFetch";
+import { requesterStatus, type RequesterStatus } from "@/app/utils/territoryRequests";
 import { createRequestOnServer } from "./requestSend";
 
 export type RequestRecord = {
@@ -22,7 +21,7 @@ export type AdminRequest = RequestRecord & {
 };
 export type ApproveResult = { done: boolean; changed: number; replayed?: boolean };
 
-/** What the requester screen needs. Firestore in the app, memory in the preview. */
+/** What the requester screen needs. The live app talks to the server; the preview is memory-only. */
 export type RequesterApi = {
   /** `id` is the document id. Reusing it on a retry can never create a second request. */
   create(input: { id: string; name: string; note: string; polygon: TerritoryPoint[] }): Promise<void>;
@@ -38,42 +37,41 @@ export type AdminApi = {
 
 export type TokenSource = () => Promise<string | undefined>;
 
-const MY_REQUESTS_LIMIT = 20;
-const iso = (v: unknown) => {
-  const t = v as { toDate?: () => Date } | null;
-  return t && typeof t.toDate === "function" ? t.toDate().toISOString() : null;
-};
+export const MINE_REQUESTS_PATH = "/api/territory-requests?mine=1";
 
-export function firestoreRequesterApi(db: Firestore, user: { id: string }, token: TokenSource): RequesterApi {
+function asRecord(value: unknown): RequestRecord {
+  const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
   return {
-    uid: user.id,
-    // Create goes through the server (cap of 3 open, name from the profile, test/demo refused, whole polygon checked).
-    // The rules deny a client create, so this app never writes the request document itself.
+    id: String(v.id || ""),
+    name: String(v.name || "Territory"),
+    note: String(v.note || ""),
+    polygon: Array.isArray(v.polygon) ? (v.polygon as TerritoryPoint[]) : [],
+    status: requesterStatus(v.status),
+    createdAt: typeof v.createdAt === "string" ? v.createdAt : null,
+    denyReason: String(v.denyReason || ""),
+    territoryId: typeof v.territoryId === "string" ? v.territoryId : null,
+  };
+}
+
+/** Create and list both go through the server. Client Firestore writes and reads are not used. */
+export function serverRequesterApi(uid: string, token: TokenSource): RequesterApi {
+  return {
+    uid,
     async create(input) {
       await createRequestOnServer(input, { token });
     },
     async listMine() {
-      const snap = await getDocs(
-        query(
-          collection(db, TERRITORY_REQUESTS),
-          where("requesterUid", "==", user.id),
-          orderBy("createdAt", "desc"),
-          limit(MY_REQUESTS_LIMIT)
-        )
-      );
-      return snap.docs.map((d) => {
-        const v = d.data();
-        return {
-          id: d.id,
-          name: String(v.name || "Territory"),
-          note: String(v.note || ""),
-          polygon: Array.isArray(v.polygon) ? (v.polygon as TerritoryPoint[]) : [],
-          status: requesterStatus(v.status),
-          createdAt: iso(v.createdAt),
-          denyReason: String(v.denyReason || ""),
-          territoryId: typeof v.territoryId === "string" ? v.territoryId : null,
-        };
+      const t = await token();
+      if (!t) throw new Error("Sign in again to see your territory requests.");
+      const response = await requestApi(MINE_REQUESTS_PATH, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${t}` },
       });
+      const result = (await response.json().catch(() => ({}))) as { error?: string; requests?: unknown };
+      if (!response.ok) {
+        throw Object.assign(new Error(result.error || `Request failed (HTTP ${response.status}).`), { status: response.status });
+      }
+      return (Array.isArray(result.requests) ? result.requests : []).map(asRecord);
     },
   };
 }
@@ -81,7 +79,7 @@ export function firestoreRequesterApi(db: Firestore, user: { id: string }, token
 async function call<T>(token: TokenSource, path: string, body?: unknown): Promise<T> {
   const t = await token();
   if (!t) throw new Error("Sign in again to review territory requests.");
-  const response = await apiFetch(path, {
+  const response = await requestApi(path, {
     method: body ? "POST" : "GET",
     headers: { Authorization: `Bearer ${t}`, ...(body ? { "Content-Type": "application/json" } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {}),

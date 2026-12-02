@@ -7,6 +7,7 @@ import {
   createRequestOnServer,
   isDefinitive,
   loadAttempt,
+  resetAttemptMemory,
   type KeyValueStore,
 } from '../../app/mobile/territories/requests/requestSend.ts';
 
@@ -84,7 +85,7 @@ describe('territory request create (POST /api/territory-requests)', () => {
 });
 
 describe('the unfinished attempt survives remounts and reuses its id', () => {
-  it('same content reuses the id after a "remount" (new reader on the same storage); a change mints a new one; clear drops it', () => {
+  it('same content reuses the id after a "remount"; a change after an ambiguous result keeps the locked fields', () => {
     const store = memory();
     let n = 0;
     const mint = () => `id-${++n}`;
@@ -92,15 +93,30 @@ describe('the unfinished attempt survives remounts and reuses its id', () => {
     assert.equal(first.id, 'id-1');
     assert.equal(loadAttempt(store, 'u1')?.id, 'id-1'); // what a remounted screen reads
     assert.equal(beginAttempt(store, 'u1', { name: ' Maple ', note: '', polygon }, mint).id, 'id-1');
-    assert.equal(beginAttempt(store, 'u1', { name: 'Maple North', note: '', polygon }, mint).id, 'id-2');
+    // After an ambiguous result, editing name/note/polygon must not mint a second request.
+    resetAttemptMemory();
+    const locked = beginAttempt(store, 'u1', { name: 'Maple North', note: 'changed', polygon: polygon.map((p) => ({ ...p, lat: p.lat + 1 })) }, mint);
+    assert.equal(locked.id, 'id-1');
+    assert.equal(locked.name, 'Maple');
+    assert.equal(locked.note, '');
+    assert.deepEqual(locked.polygon, polygon);
+    assert.equal(n, 1, 'no second id was minted');
     assert.equal(loadAttempt(store, 'u2'), null); // per user
     clearAttempt(store, 'u1');
     assert.equal(loadAttempt(store, 'u1'), null);
-    assert.equal(beginAttempt(store, 'u1', { name: 'Maple', note: '', polygon }, mint).id, 'id-3');
+    const next = beginAttempt(store, 'u1', { name: 'Maple North', note: '', polygon }, mint);
+    assert.equal(next.id, 'id-2');
+    assert.equal(next.name, 'Maple North');
   });
   it('works without storage (in-memory only) and survives corrupt data', () => {
-    assert.equal(beginAttempt(null, 'u', { name: 'A', note: '', polygon }, () => 'x').id, 'x');
+    resetAttemptMemory();
+    const first = beginAttempt(null, 'u', { name: 'A', note: '', polygon }, () => 'x');
+    assert.equal(first.id, 'x');
+    const again = beginAttempt(null, 'u', { name: 'B', note: 'n', polygon }, () => 'y');
+    assert.equal(again.id, 'x', 'memory lock without storage');
+    assert.equal(again.name, 'A');
     const store = memory();
+    resetAttemptMemory();
     store.setItem('raydar.territoryRequestAttempt.u', '{nope');
     assert.equal(loadAttempt(store, 'u'), null);
   });

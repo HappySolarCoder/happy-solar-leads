@@ -1,5 +1,6 @@
 import type { TerritoryPoint } from "@/app/types/territory";
-import { apiFetch } from "@/app/utils/apiFetch";
+import { apiFetch as requestApi } from "@/app/utils/apiFetch";
+import { isDeviceOnline } from "@/app/utils/connectivity";
 
 /** One bounded attempt. The server answers in well under this; past it the result is "unknown", never "failed". */
 export const CREATE_TIMEOUT_MS = 20_000;
@@ -66,7 +67,7 @@ type Deps = {
 
 /** POST /api/territory-requests {action:'create'}. Bounded, never hangs, and every failure carries a code. */
 export async function createRequestOnServer(input: CreateInput, deps: Deps): Promise<{ replayed: boolean }> {
-  const online = deps.online ?? (() => typeof navigator === "undefined" || navigator.onLine !== false);
+  const online = deps.online ?? isDeviceOnline;
   if (!online()) throw new RequestSendError("offline", requestErrorMessage("offline"));
   const controller = new AbortController();
   const timeoutMs = deps.timeoutMs ?? CREATE_TIMEOUT_MS;
@@ -84,7 +85,7 @@ export async function createRequestOnServer(input: CreateInput, deps: Deps): Pro
     if (timedOut) throw new RequestSendError("timeout", requestErrorMessage("timeout"), 0, false);
     if (!token) throw new RequestSendError("sign_in", requestErrorMessage("sign_in"), 401);
     const response = await Promise.race([
-      (deps.fetcher ?? apiFetch)(CREATE_PATH, {
+      (deps.fetcher ?? requestApi)(CREATE_PATH, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({ action: "create", ...input }),
@@ -123,33 +124,52 @@ export function defaultStore(): KeyValueStore | null {
 export function attemptKey(input: { name: string; note: string; polygon: TerritoryPoint[] }): string {
   return JSON.stringify({ polygon: input.polygon, name: input.name.trim(), note: input.note.trim() });
 }
+function asAttempt(value: unknown): SavedAttempt | null {
+  const v = value as SavedAttempt;
+  return v && typeof v.id === "string" && typeof v.key === "string" && Array.isArray(v.polygon) ? v : null;
+}
+
 export function loadAttempt(store: KeyValueStore | null, uid: string): SavedAttempt | null {
   try {
     const raw = store?.getItem(slot(uid));
-    if (!raw) return null;
-    const v = JSON.parse(raw) as SavedAttempt;
-    return typeof v.id === "string" && typeof v.key === "string" && Array.isArray(v.polygon) ? v : null;
+    const fromStore = raw ? asAttempt(JSON.parse(raw)) : null;
+    if (fromStore) {
+      memory.set(uid, fromStore);
+      return fromStore;
+    }
   } catch {
-    return null;
+    /* corrupt storage: fall through to memory */
+  }
+  return memory.get(uid) ?? null;
+}
+
+/** For tests that simulate an app restart against the same storage. */
+export function resetAttemptMemory(): void {
+  memory.clear();
+}
+const memory = new Map<string, SavedAttempt>();
+
+function remember(uid: string, value: SavedAttempt | null, store: KeyValueStore | null) {
+  if (value) memory.set(uid, value);
+  else memory.delete(uid);
+  try {
+    if (value) store?.setItem(slot(uid), JSON.stringify(value));
+    else store?.removeItem(slot(uid));
+  } catch {
+    /* storage full or blocked: the in-memory attempt still protects this session */
   }
 }
+
 /** Same content as the saved attempt reuses its id; anything else gets a new one. Saved BEFORE the request goes out. */
 export function beginAttempt(store: KeyValueStore | null, uid: string, input: { name: string; note: string; polygon: TerritoryPoint[] }, mint: () => string = () => crypto.randomUUID()): SavedAttempt {
-  const key = attemptKey(input);
+  // An unfinished attempt (ambiguous result or a remount after one) locks name, note and polygon
+  // to the persisted id. Editing cannot mint a second request; a retry sends the locked fields.
   const saved = loadAttempt(store, uid);
-  if (saved && saved.key === key) return saved;
-  const next: SavedAttempt = { key, id: mint(), name: input.name.trim(), note: input.note.trim(), polygon: input.polygon };
-  try {
-    store?.setItem(slot(uid), JSON.stringify(next));
-  } catch {
-    /* storage full or blocked: the in-memory attempt still protects this screen */
-  }
+  if (saved) return saved;
+  const next: SavedAttempt = { key: attemptKey(input), id: mint(), name: input.name.trim(), note: input.note.trim(), polygon: input.polygon };
+  remember(uid, next, store);
   return next;
 }
 export function clearAttempt(store: KeyValueStore | null, uid: string): void {
-  try {
-    store?.removeItem(slot(uid));
-  } catch {
-    /* nothing to clear */
-  }
+  remember(uid, null, store);
 }
