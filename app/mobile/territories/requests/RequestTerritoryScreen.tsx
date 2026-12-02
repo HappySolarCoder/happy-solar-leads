@@ -9,6 +9,7 @@ import { MAX_REQUEST_NAME, MAX_REQUEST_NOTE, validateRequestPolygon } from "@/ap
 import PlaceSearch, { type Place } from "../PlaceSearch";
 import TerritorySheet from "../TerritorySheet";
 import { rectangleCorners, type DrawingTool } from "../drawing";
+import { isDeviceOnline } from "@/app/utils/connectivity";
 import type { RequestRecord, RequesterApi } from "./model";
 import { RequestSendError, beginAttempt, clearAttempt, defaultStore, isDefinitive, loadAttempt, requestErrorMessage } from "./requestSend";
 
@@ -48,6 +49,7 @@ export default function RequestTerritoryScreen({
   // closing and reopening this screen reuses it and cannot create a second request.
   const lock = useRef(false);
   const store = useRef(defaultStore());
+  const [locked, setLocked] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -69,7 +71,8 @@ export default function RequestTerritoryScreen({
         setTool("corners");
         setComplete(true);
         setCollapsed(false);
-        setNotice("Your last request may not have gone through. Tap Request territory to send it again; it will not be sent twice.");
+        setLocked(true);
+        setNotice("Your last request may not have gone through. The area is locked so a retry cannot create a second request. Tap Request territory to send it again.");
       }
     }, 0);
     const again = () => { if (document.visibilityState === "visible") void refresh(); };
@@ -118,6 +121,7 @@ export default function RequestTerritoryScreen({
     else setPoints((prev) => (tool === "rectangle" ? [p] : prev.length < 80 ? [...prev, p] : prev));
   }
   function redraw(next: DrawingTool = tool) {
+    if (locked) return;
     setTool(next);
     setPoints([]);
     setComplete(false);
@@ -129,20 +133,26 @@ export default function RequestTerritoryScreen({
     if (lock.current) return;
     setError("");
     setNotice("");
-    let attemptId: string;
     try {
       const polygon = validateRequestPolygon(points);
       if (!name.trim()) throw new Error("Give this area a short name.");
       // Offline: say so before anything is saved or sent. The area stays on screen.
-      if (!preview && typeof navigator !== "undefined" && navigator.onLine === false) {
+      if (!preview && !isDeviceOnline()) {
         setError(requestErrorMessage("offline"));
         return;
       }
-      attemptId = (preview ? { id: crypto.randomUUID() } : beginAttempt(store.current, api.uid, { name, note, polygon })).id;
+      const attempt = preview
+        ? { id: crypto.randomUUID(), name: name.trim(), note: note.trim(), polygon }
+        : beginAttempt(store.current, api.uid, { name, note, polygon });
+      // If a previous attempt is locked, send its fields even if the form was edited.
+      setName(attempt.name);
+      setNote(attempt.note);
+      setPoints(attempt.polygon);
       lock.current = true;
       setBusy(true);
-      await api.create({ id: attemptId, name: name.trim(), note: note.trim(), polygon });
+      await api.create({ id: attempt.id, name: attempt.name, note: attempt.note, polygon: attempt.polygon });
       clearAttempt(store.current, api.uid);
+      setLocked(false);
       setNotice("Request sent. An admin will review it — you can watch the status below.");
       setPoints([]);
       setComplete(false);
@@ -152,8 +162,19 @@ export default function RequestTerritoryScreen({
       setCollapsed(false);
       await refresh();
     } catch (e) {
-      // Definitive answers (cap, validation, test account, not approved) drop the saved id. Unknown outcomes keep it.
-      if (isDefinitive(e)) clearAttempt(store.current, api.uid);
+      // Definitive answers (cap, validation, test account, not approved) drop the saved id. Ambiguous outcomes lock the fields.
+      if (isDefinitive(e)) {
+        clearAttempt(store.current, api.uid);
+        setLocked(false);
+      } else if (!preview) {
+        const saved = loadAttempt(store.current, api.uid);
+        if (saved) {
+          setLocked(true);
+          setName(saved.name);
+          setNote(saved.note);
+          setPoints(saved.polygon);
+        }
+      }
       if (e instanceof RequestSendError) setError(e.message);
       else if (e instanceof Error && !(e as { code?: string }).code) setError(e.message);
       else setError(requestErrorMessage("unknown"));
@@ -176,14 +197,14 @@ export default function RequestTerritoryScreen({
       </header>
       <div className={`rt-body${collapsed ? " rt-details-collapsed" : ""}`}>
         <section className="rt-map-section">
-          <PlaceSearch preview={preview} disabled={busy} onSelect={(p) => setPlace({ ...p })} />
+          <PlaceSearch preview={preview} disabled={busy || locked} onSelect={(p) => setPlace({ ...p })} />
           <TerritoryMap
             searchPlace={place}
             drawingTool={tool}
             onDraw={finish}
             territories={mapAreas}
             selectedId={selected}
-            drawing={!busy && !complete}
+            drawing={!busy && !locked && !complete}
             points={points}
             candidates={NO_CANDIDATES}
             onPoint={addPoint}
@@ -225,19 +246,20 @@ export default function RequestTerritoryScreen({
             <div className="rt-request-form">
               <div className="rt-boundary-summary">
                 <p>Boundary ready ({points.length} corners). An admin reviews it before it becomes your territory.</p>
-                <button disabled={busy} onClick={() => redraw()}>
+                <button disabled={busy || locked} onClick={() => redraw()}>
                   Redraw
                 </button>
               </div>
               <label className="rt-field">
                 <span>Area name</span>
-                <input value={name} maxLength={MAX_REQUEST_NAME} placeholder="e.g. Maple Street North" onChange={(e) => setName(e.target.value)} disabled={busy} />
+                <input value={name} maxLength={MAX_REQUEST_NAME} placeholder="e.g. Maple Street North" onChange={(e) => setName(e.target.value)} disabled={busy || locked} />
               </label>
               <label className="rt-field">
                 <span>Note for the admin (optional)</span>
-                <input value={note} maxLength={MAX_REQUEST_NOTE} placeholder="Why this area?" onChange={(e) => setNote(e.target.value)} disabled={busy} />
+                <input value={note} maxLength={MAX_REQUEST_NOTE} placeholder="Why this area?" onChange={(e) => setNote(e.target.value)} disabled={busy || locked} />
               </label>
               {error && <p className="rt-request-error" role="alert">{error}</p>}
+              {locked && !error && <p className="rt-request-notice" role="status">This area is locked so a retry cannot create a second request.</p>}
               <button className="rt-primary rt-request-send" disabled={busy || !name.trim()} onClick={send}>
                 <Send size={18} />
                 {busy ? "Sending…" : "Request territory"}
