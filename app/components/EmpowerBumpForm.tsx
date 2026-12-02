@@ -20,7 +20,7 @@ import {
   type EmpowerBumpPayload,
   type EstimatedBand,
 } from '@/app/empower/bumpLogic';
-import { empowerNotice, type EmpowerOutcome } from '@/app/empower/empowerBump';
+import { empowerNotice, queuedDraftFor, type EmpowerOutcome } from '@/app/empower/empowerBump';
 
 interface EmpowerBumpFormProps {
   lead: {
@@ -52,11 +52,14 @@ interface EmpowerBumpFormProps {
   town?: string;
   onClose: () => void;
   onSubmit: (payload: EmpowerBumpPayload) => Promise<EmpowerOutcome>;
+  /** Reuse a queued draft for this rep and door instead of minting another id. */
+  uid?: string;
+  draftStorage?: Pick<Storage, "getItem" | "setItem">;
 }
 
 const fieldClass = 'w-full px-4 py-2 border border-[#E2E8F0] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#14b8a6] focus:border-transparent';
 
-export default function EmpowerBumpForm({ lead, homeowner, town, onClose, onSubmit }: EmpowerBumpFormProps) {
+export default function EmpowerBumpForm({ lead, homeowner, town, onClose, onSubmit, uid, draftStorage }: EmpowerBumpFormProps) {
   const [name, setName] = useState(lead.name || '');
   const [phone, setPhone] = useState(lead.phone || '');
   const [email, setEmail] = useState(lead.email || '');
@@ -78,6 +81,7 @@ export default function EmpowerBumpForm({ lead, homeowner, town, onClose, onSubm
   const [assistanceNone, setAssistanceNone] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [error, setError] = useState('');
+  const [replacedNotice, setReplacedNotice] = useState('');
   const [saving, setSaving] = useState(false);
   const draftId = useRef<string | null>(null);
   const sending = useRef(false);
@@ -96,6 +100,13 @@ export default function EmpowerBumpForm({ lead, homeowner, town, onClose, onSubm
 
   const handleSubmit = async () => {
     const actedAt = new Date().toISOString();
+    if (!draftId.current && uid) {
+      const queued = queuedDraftFor(uid, lead.id, draftStorage);
+      if (queued) {
+        draftId.current = queued.draftId;
+        setReplacedNotice('Replaced your earlier unsent request for this door.');
+      }
+    }
     if (!draftId.current) draftId.current = crypto.randomUUID();
     if (sending.current) return;
     const built = buildEmpowerBumpPayload({
@@ -269,6 +280,7 @@ export default function EmpowerBumpForm({ lead, homeowner, town, onClose, onSubm
           </label>
 
           {dollarChoices.length === 1 && !categorical ? <p className="text-sm text-[#4A5568]">Choose household size and county to see estimated dollar bands. {NOT_SURE_LABEL} stays available.</p> : null}
+          {replacedNotice ? <p className="text-sm text-[#0F766E]" role="status">{replacedNotice}</p> : null}
           {error ? <p className="text-sm font-semibold text-[#C53030]" role="alert">{error}</p> : null}
         </div>
         <div className="border-t px-6 py-4 flex gap-3">

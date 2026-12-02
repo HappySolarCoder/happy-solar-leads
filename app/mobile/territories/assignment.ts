@@ -31,6 +31,11 @@ export async function reviewAllPins(request: Request, body: Record<string, unkno
     } while (cursor);
     return result;
 }
+/** V1 transfer can finish with resumeRequired plus operationId. Continue that operation; do not start a new one. */
+export function needsTransferResume(result: { done?: boolean; resumeRequired?: boolean; operationId?: string }) {
+  return result.done === false && result.resumeRequired === true && !!result.operationId;
+}
+
 export async function continueAssignment(request: Request, initial: AssignmentResult, onProgress: (result: AssignmentResult) => void) {
     let result = initial;
     while (!result.done) {

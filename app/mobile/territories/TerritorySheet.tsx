@@ -15,11 +15,13 @@ export default function TerritorySheet({
   onCollapse,
   title,
   children,
+  className = "",
 }: {
   collapsed: boolean;
   onCollapse: (value: boolean) => void;
   title: string;
   children: ReactNode;
+  className?: string;
 }) {
   const compact = useSyncExternalStore(subscribe, snapshot, () => false);
   const hidden = compact && collapsed;
@@ -34,7 +36,7 @@ export default function TerritorySheet({
   return (
     <section
       ref={panel}
-      className={`rt-panel rt-sheet${hidden ? " is-collapsed" : ""}`}
+      className={`rt-panel rt-sheet${hidden ? " is-collapsed" : ""}${className ? ` ${className}` : ""}`}
       aria-label="Territory controls"
     >
       <button

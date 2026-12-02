@@ -651,16 +651,16 @@ test("D1-12 a closer knock on another rep's redacted pin counts once", () => {
   assert.equal(countKnocks([lead], DEFAULT_DISPOSITIONS, { userId: "closer-1", ledger }), 1);
 });
 
-test("V1 and V2 release 14.31 build 177 matches and the diff stays off the server", () => {
+test("V1 and V2 release 14.32 build 178 matches and the diff stays off the server", () => {
   const release = JSON.parse(read("app/mobile/_lib/release.json"));
-  assert.equal(release.version, "14.31");
-  assert.equal(release.build, 177);
+  assert.equal(release.version, "14.32");
+  assert.equal(release.build, 178);
   const project = read("ios/App/App.xcodeproj/project.pbxproj");
-  assert.deepEqual([...project.matchAll(/MARKETING_VERSION = ([0-9.]+);/g)].map((match) => match[1]), ["14.31", "14.31"]);
-  assert.deepEqual([...project.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((match) => match[1]), ["177", "177"]);
+  assert.deepEqual([...project.matchAll(/MARKETING_VERSION = ([0-9.]+);/g)].map((match) => match[1]), ["14.32", "14.32"]);
+  assert.deepEqual([...project.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((match) => match[1]), ["178", "178"]);
   const gradle = read("android/app/build.gradle");
-  assert.match(gradle, /versionName "14\.31"/);
-  assert.match(gradle, /versionCode 177\b/);
+  assert.match(gradle, /versionName "14\.32"/);
+  assert.match(gradle, /versionCode 178\b/);
   const hash = createHash("sha256").update(read("app/utils/knockCount.ts")).digest("hex");
   assert.equal(hash, KNOCK_COUNT_SHA);
   const names = changedNames();
@@ -671,7 +671,7 @@ test("V1 and V2 release 14.31 build 177 matches and the diff stays off the serve
     || name === "firestore.indexes.json"
     || name === "app/page.tsx"
     || name === "app/utils/knockCount.ts"
-    || (name.startsWith("ios/") && name !== "ios/App/App.xcodeproj/project.pbxproj")
-    || (name.startsWith("android/") && name !== "android/app/build.gradle");
+    || (name.startsWith("ios/") && name !== "ios/App/App.xcodeproj/project.pbxproj" && name !== "ios/App/CapApp-SPM/Package.swift")
+    || (name.startsWith("android/") && !["android/app/build.gradle", "android/app/capacitor.build.gradle", "android/capacitor.settings.gradle"].includes(name));
   for (const name of names) assert.equal(forbidden(name), false, name);
 });

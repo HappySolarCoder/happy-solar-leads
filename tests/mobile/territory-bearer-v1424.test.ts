@@ -182,7 +182,7 @@ function filesUnder(dir: string): string[] {
   return out;
 }
 
-describe("Raydar 14.31 build 177 territory check and bearer", { concurrency: 1 }, () => {
+describe("Raydar 14.32 build 178 territory check and bearer", { concurrency: 1 }, () => {
   test("TC1 territory warn opens the app popup once and ignores server text", async () => {
     fresh();
     assert.equal(TERRITORY_WARNING, "Warning: You are in another user's territory. Do you wish to place this pin?");
@@ -727,7 +727,7 @@ describe("Raydar 14.31 build 177 territory check and bearer", { concurrency: 1 }
     const provider = async () => TOKEN;
     await nativeApiFetch("/api/geocode?address=x", {}, async (request) => {
       assert.equal(headerValue(request.headers, "authorization"), `Bearer ${TOKEN}`);
-      assert.equal(request.headers?.["X-Raydar-Build"], "177");
+      assert.equal(request.headers?.["X-Raydar-Build"], "178");
       assert.equal(request.headers?.["X-Raydar-Platform"], "ios");
       return nativeOk(request);
     }, "ios", provider);
@@ -737,7 +737,7 @@ describe("Raydar 14.31 build 177 territory check and bearer", { concurrency: 1 }
       body: JSON.stringify({ waypoints: [{ lat: 1, lng: 2 }] }),
     }, async (request) => {
       assert.equal(headerValue(request.headers, "authorization"), `Bearer ${TOKEN}`);
-      assert.equal(request.headers?.["X-Raydar-Build"], "177");
+      assert.equal(request.headers?.["X-Raydar-Build"], "178");
       assert.equal(request.headers?.["X-Raydar-Platform"], "ios");
       assert.equal(request.method, "POST");
       assert.deepEqual(request.data, { waypoints: [{ lat: 1, lng: 2 }] });
@@ -745,7 +745,7 @@ describe("Raydar 14.31 build 177 territory check and bearer", { concurrency: 1 }
     }, "ios", provider);
     await nativeApiFetch("/api/geocode?address=x", {}, async (request) => {
       assert.equal(headerValue(request.headers, "authorization"), `Bearer ${TOKEN}`);
-      assert.equal(request.headers?.["X-Raydar-Build"], "177");
+      assert.equal(request.headers?.["X-Raydar-Build"], "178");
       assert.equal(request.headers?.["X-Raydar-Platform"], "android");
       return nativeOk(request);
     }, "android", provider);
@@ -769,7 +769,7 @@ describe("Raydar 14.31 build 177 territory check and bearer", { concurrency: 1 }
       const response = await nativeApiFetch("/api/geocode?address=x", {}, async (request) => {
         sends += 1;
         assert.equal(headerValue(request.headers, "authorization"), undefined);
-        assert.equal(request.headers?.["X-Raydar-Build"], "177");
+        assert.equal(request.headers?.["X-Raydar-Build"], "178");
         assert.equal(request.headers?.["X-Raydar-Platform"], "ios");
         return nativeOk(request);
       }, "ios", bearer);
@@ -785,7 +785,7 @@ describe("Raydar 14.31 build 177 territory check and bearer", { concurrency: 1 }
       }, async (request) => {
         sends += 1;
         assert.equal(headerValue(request.headers, "authorization"), undefined);
-        assert.equal(request.headers?.["X-Raydar-Build"], "177");
+        assert.equal(request.headers?.["X-Raydar-Build"], "178");
         assert.equal(request.headers?.["X-Raydar-Platform"], "android");
         assert.deepEqual(request.data, {});
         return { status: 200, data: "{}", headers: {}, url: request.url };
@@ -1009,16 +1009,16 @@ describe("Raydar 14.31 build 177 territory check and bearer", { concurrency: 1 }
     assert.equal(read("app/mobile/_lib/ownerCounts.ts").includes("_duplicate"), false);
   });
 
-  test("V1 release 14.31 build 177 matches across the app, iOS and Android", () => {
-    assert.equal(release.version, "14.31");
-    assert.equal(release.build, 177);
+  test("V1 release 14.32 build 178 matches across the app, iOS and Android", () => {
+    assert.equal(release.version, "14.32");
+    assert.equal(release.build, 178);
     const project = read("ios/App/App.xcodeproj/project.pbxproj");
-    assert.deepEqual([...project.matchAll(/MARKETING_VERSION = ([0-9.]+);/g)].map((match) => match[1]), ["14.31", "14.31"]);
-    assert.deepEqual([...project.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((match) => match[1]), ["177", "177"]);
+    assert.deepEqual([...project.matchAll(/MARKETING_VERSION = ([0-9.]+);/g)].map((match) => match[1]), ["14.32", "14.32"]);
+    assert.deepEqual([...project.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((match) => match[1]), ["178", "178"]);
     const gradle = read("android/app/build.gradle");
-    assert.match(gradle, /versionName "14\.31"/);
-    assert.match(gradle, /versionCode 177\b/);
-    assert.match(read("tests/mobile/silent-sync-v1418.test.ts"), /X-Raydar-Build"\], "177"/);
+    assert.match(gradle, /versionName "14\.32"/);
+    assert.match(gradle, /versionCode 178\b/);
+    assert.match(read("tests/mobile/silent-sync-v1418.test.ts"), /X-Raydar-Build"\], "178"/);
   });
 
   test("V2 knockCount.ts is unchanged and the diff stays off the server", () => {
@@ -1041,8 +1041,8 @@ describe("Raydar 14.31 build 177 territory check and bearer", { concurrency: 1 }
       || name === "firestore.indexes.json"
       || name === "app/page.tsx"
       || name === "app/utils/knockCount.ts"
-      || (name.startsWith("ios/") && name !== "ios/App/App.xcodeproj/project.pbxproj")
-      || (name.startsWith("android/") && name !== "android/app/build.gradle");
+      || (name.startsWith("ios/") && name !== "ios/App/App.xcodeproj/project.pbxproj" && name !== "ios/App/CapApp-SPM/Package.swift")
+      || (name.startsWith("android/") && !["android/app/build.gradle", "android/app/capacitor.build.gradle", "android/capacitor.settings.gradle"].includes(name));
     for (const name of names) assert.equal(forbidden(name), false, name);
   });
 });

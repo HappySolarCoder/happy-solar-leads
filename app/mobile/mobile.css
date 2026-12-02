@@ -1949,3 +1949,32 @@ html[data-native] .raydar-mobile .rt-shell { height: var(--app-height); padding-
 .rm-business-card-tool strong,.rm-business-card-tool small { display:block; }
 .rm-business-card-tool small { margin-top:4px; font-size:12px; color:#617788; }
 .rm-knocking-map .leaflet-container { -webkit-touch-callout:none; }
+
+/* Raydar 14.32 — territory assign sheet, recents, and undo.
+   Append-only so Request Territory can keep the rules above. */
+@media(max-width:900px) {
+  .raydar-mobile .rt-sheet.rt-sheet-assign { height:min(48%, 380px); }
+}
+@media(max-width:430px) {
+  .raydar-mobile .rt-form { grid-template-columns:1fr; }
+}
+.rt-rep-strip { display:flex; gap:8px; overflow-x:auto; -webkit-overflow-scrolling:touch; touch-action:pan-x; padding:2px 0 8px; }
+.rt-rep-strip > button { display:flex; align-items:center; gap:8px; flex:none; min-height:44px; padding:6px 12px; border-radius:999px; border:1px solid #B3C9D8; background:#fff; color:#304B5E; font-size:15px; }
+.rt-rep-strip > button.is-selected { background:#304B5E; color:#fff; border-color:#304B5E; }
+.rt-rep-avatar { width:28px; height:28px; border-radius:50%; display:grid; place-items:center; background:#E7EEF3; color:#304B5E; font-size:12px; font-weight:700; }
+.rt-rep-strip > button.is-selected .rt-rep-avatar { background:#fff; color:#304B5E; }
+.rt-rep-all { font-weight:650; }
+.rt-picker-proxy { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
+.rt-assign-bar { position:sticky; bottom:0; display:flex; flex-direction:column; gap:8px; padding-top:8px; padding-bottom:env(safe-area-inset-bottom); background:#FFFCF5; }
+.rt-assign { min-height:52px; width:100%; }
+.rt-secondary { min-height:44px; background:#EBF1F5; color:#304B5E; border:1px solid #B3C9D8; border-radius:12px; }
+.rt-danger { background:#B3261E; color:#fff; border-color:#B3261E; min-height:48px; }
+.rt-still { display:flex; flex-direction:column; gap:8px; margin-top:8px; }
+.rt-still p { margin:0; font-size:15px; color:#304B5E; }
+.rt-undo { position:absolute; z-index:80; left:50%; transform:translateX(-50%); bottom:calc(16px + env(safe-area-inset-bottom)); width:min(420px, calc(100% - 24px)); min-height:56px; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 8px 8px 16px; background:#304B5E; color:#fff; border-radius:16px; box-shadow:0 8px 24px #304b5e44; }
+.rt-undo p { margin:0; font-size:15px; line-height:1.3; }
+.rt-undo-actions { display:flex; gap:4px; flex:none; }
+.rt-undo button, .rt-undo-button { min-width:64px; min-height:44px; padding:8px 12px; background:transparent; color:#F0BC18; font-size:15px; font-weight:700; border:0; }
+.rm-person-recent { border-bottom:1px solid #E3E9ED; }
+.rm-person-recent > p { margin:8px 10px 0; font-size:13px; font-weight:700; color:#617382; }
+button.rm-bloom-row { width:100%; border:0; background:transparent; color:inherit; font:inherit; text-align:left; cursor:pointer; }

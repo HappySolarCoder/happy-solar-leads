@@ -1,5 +1,5 @@
 "use client";
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import TerritoryWorkspace, {
   type TerritoryData,
   type TerritoryRequest,
@@ -9,14 +9,15 @@ import {
   insideTerritory,
   type ManagedTerritory,
 } from "@/app/utils/territoryManager";
-const members = [
-  {
-    id: "demo-manager",
-    name: "Alex Morgan",
-    color: "#587E98",
-    role: "manager",
-    team: "Demo team",
-  },
+
+const manager = {
+  id: "demo-manager",
+  name: "Alex Morgan",
+  color: "#587E98",
+  role: "manager",
+  team: "Demo team",
+};
+const reps = [
   {
     id: "demo-rep",
     name: "Taylor Reed",
@@ -32,15 +33,18 @@ const members = [
     team: "Demo team",
   },
 ];
-members.push(
+/** Reps are listed before the manager so a silent default cannot look like "you". */
+const members = [
+  ...reps,
+  manager,
   ...Array.from({ length: 1000 }, (_, i) => ({
     id: `demo-large-${i}`,
     name: `Sample Rep ${String(i + 1).padStart(4, "0")}`,
     color: "#587E98",
     role: "setter",
     team: "Demo team",
-  }))
-);
+  })),
+];
 const areas: ManagedTerritory[] = [
   {
     id: "demo-north",
@@ -73,23 +77,93 @@ const areas: ManagedTerritory[] = [
     version: "demo-v1",
   },
 ];
-const initialData: TerritoryData = {
-  capabilities: { pagedAssignments: true, backgroundAssignments: true },
-  actor: members[0],
-  members,
-  territories: areas,
-};
+
 /** Explicitly fictional, memory-only workspace. No auth or company-data requests. */
 export default function TerritoryPreview() {
-  const data = useRef(structuredClone(initialData));
+  const [undoOn, setUndoOn] = useState(true);
+  const [restoreOn, setRestoreOn] = useState(true);
+  const [hang, setHang] = useState(false);
+  const hangRef = useRef(false);
+  const waiting = useRef<Array<() => void>>([]);
+  hangRef.current = hang;
+  const data = useRef<TerritoryData>({
+    capabilities: { pagedAssignments: true, backgroundAssignments: true, undo: true, restore: true },
+    actor: manager,
+    members,
+    territories: structuredClone(areas),
+  });
+  const archived = useRef<ManagedTerritory[]>([]);
+  useEffect(() => {
+    data.current.capabilities = {
+      pagedAssignments: true,
+      backgroundAssignments: true,
+      undo: undoOn,
+      restore: restoreOn,
+    };
+  }, [undoOn, restoreOn]);
+  useEffect(() => {
+    if (hang) return;
+    const pending = waiting.current.splice(0);
+    pending.forEach((release) => release());
+  }, [hang]);
+
   const request: TerritoryRequest = async <T,>(
-    body?: Record<string, unknown>
+    body?: Record<string, unknown>,
+    options?: { version?: string },
   ): Promise<T> => {
+    if (body && hangRef.current) {
+      await new Promise<void>((resolve) => {
+        waiting.current.push(resolve);
+      });
+    }
+    if (options?.version) {
+      const id = options.version;
+      const live = data.current.territories.find((area) => area.id === id);
+      if (live) {
+        return {
+          id,
+          version: live.version,
+          archived: false,
+          assignment: live.assignment ?? null,
+        } as T;
+      }
+      const gone = archived.current.find((area) => area.id === id);
+      if (gone) {
+        return { id, version: gone.version, archived: true, assignment: gone.assignment ?? null } as T;
+      }
+      throw Object.assign(new Error("This territory is no longer available. Refresh your list."), {
+        status: 404,
+        code: "stale_version",
+      });
+    }
     if (!body) return structuredClone(data.current) as T;
+    if (body.action === "undo-assignment") {
+      const area = data.current.territories.find((item) => item.id === body.id);
+      if (!area) return { success: true, id: String(body.id), done: true, changed: 0, replayed: true } as T;
+      if (area.version !== body.version) {
+        throw Object.assign(new Error("This territory changed. Refresh before undoing."), { status: 409, code: "stale_version" });
+      }
+      archived.current.push({ ...area, version: `${area.version}-undo` });
+      data.current.territories = data.current.territories.filter((item) => item.id !== area.id);
+      return { success: true, id: area.id, done: true, changed: area.leadIds.length, operationId: String(body.requestId) } as T;
+    }
+    if (body.action === "restore") {
+      const gone = archived.current.find((item) => item.id === body.id);
+      if (!gone) {
+        throw Object.assign(new Error("There is nothing to restore for this territory."), { status: 409, code: "nothing_to_undo" });
+      }
+      if (gone.version !== body.version) {
+        throw Object.assign(new Error("This territory changed. Refresh before restoring."), { status: 409, code: "stale_version" });
+      }
+      archived.current = archived.current.filter((item) => item.id !== gone.id);
+      const restored = { ...gone, version: `${gone.version}-back` };
+      data.current.territories.push(restored);
+      return { success: true, id: restored.id, done: true, changed: 0, operationId: String(body.requestId) } as T;
+    }
     if (body.action === "save-background-assignment" || body.action === "begin-assignment") {
       const background = body.action === "save-background-assignment";
       const user = members.find((m) => m.id === body.userId);
-      if (!user) throw Object.assign(new Error("Choose an active, approved rep on your team."), { status: 403 });
+      if (!user) throw Object.assign(new Error("Choose an active, approved rep on your team."), { status: 403, code: "not_in_team" });
       if (body.kind === "create") {
         const id = String(body.requestId);
         let area = data.current.territories.find((t) => t.id === id);
@@ -102,7 +176,7 @@ export default function TerritoryPreview() {
             userColor: user.color,
             polygon: body.polygon as TerritoryPoint[],
             leadIds: [],
-            leadCount: 0,
+            leadCount: 12,
             version: "demo-saved",
             assignment: { id, done: false, changed: 0, scanned: 0, targetId: user.id },
           };
@@ -112,6 +186,9 @@ export default function TerritoryPreview() {
       }
       const area = data.current.territories.find((t) => t.id === body.id);
       if (!area || !Array.isArray(area.polygon)) throw Object.assign(new Error("This territory is no longer in your list."), { status: 404 });
+      if (area.version !== body.version) {
+        throw Object.assign(new Error("This territory changed. Refresh before transferring."), { status: 409, code: "stale_version" });
+      }
       area.assignment = { id: String(body.requestId), done: false, changed: area.leadIds.length, scanned: 0, targetId: user.id };
       area.version = "demo-transfer";
       return { id: area.id, operationId: String(body.requestId), changed: area.leadIds.length, skipped: 0, scanned: 0, done: false, background, queued: background, queueError: "" } as T;
@@ -125,7 +202,8 @@ export default function TerritoryPreview() {
         area.userName = user.name;
         area.userColor = user.color;
       }
-      area.assignment = { ...area.assignment, done: true };
+      area.assignment = { ...area.assignment, done: true, changed: area.leadIds.length || 12 };
+      area.version = `${area.version}-done`;
       return { id: area.id, operationId: area.assignment.id, changed: area.assignment.changed, skipped: 0, scanned: area.assignment.scanned, done: true, background: body.action === "retry-background-assignment", queued: true, queueError: "" } as T;
     }
     if (body.action === "preview") {
@@ -147,12 +225,8 @@ export default function TerritoryPreview() {
       } as T;
     }
     if (body.action === "archive-many") {
-      const ids = new Set(
-        (body.territories as { id: string }[]).map((t) => t.id)
-      );
-      data.current.territories = data.current.territories.filter(
-        (t) => !ids.has(t.id)
-      );
+      const ids = new Set((body.territories as { id: string }[]).map((t) => t.id));
+      data.current.territories = data.current.territories.filter((t) => !ids.has(t.id));
       return { removed: ids.size } as T;
     }
     if (body.action === "create") {
@@ -170,26 +244,34 @@ export default function TerritoryPreview() {
       data.current.territories.push(area);
       return { id: area.id, changed: area.leadIds.length } as T;
     }
-    const area = data.current.territories.find((t) => t.id === body.id)!;
+    const area = data.current.territories.find((t) => t.id === body.id);
+    if (!area) throw Object.assign(new Error("This territory is no longer in your list."), { status: 404 });
     if (body.action === "rename") area.name = String(body.name);
     if (body.action === "transfer") {
       const user = members.find((m) => m.id === body.userId)!;
-      Object.assign(area, {
-        userId: user.id,
-        userName: user.name,
-        userColor: user.color,
-      });
+      Object.assign(area, { userId: user.id, userName: user.name, userColor: user.color });
     }
-    if (body.action === "archive")
-      data.current.territories = data.current.territories.filter(
-        (t) => t.id !== area.id
-      );
-    return {
-      id: area.id,
-      changed: body.action === "transfer" ? area.leadIds.length : 0,
-    } as T;
+    if (body.action === "archive") {
+      archived.current.push({ ...area, version: `${area.version}-arch` });
+      data.current.territories = data.current.territories.filter((t) => t.id !== area.id);
+    }
+    return { id: area.id, changed: body.action === "transfer" ? area.leadIds.length : 0 } as T;
+  };
+
+  const initial: TerritoryData = {
+    capabilities: { pagedAssignments: true, backgroundAssignments: true, undo: undoOn, restore: restoreOn },
+    actor: manager,
+    members,
+    territories: data.current.territories,
   };
   return (
-    <TerritoryWorkspace initialData={initialData} request={request} preview />
+    <>
+      <div className="rt-preview-bar">
+        <label><input type="checkbox" checked={undoOn} onChange={(event) => setUndoOn(event.target.checked)} /> Undo</label>
+        <label><input type="checkbox" checked={restoreOn} onChange={(event) => setRestoreOn(event.target.checked)} /> Restore</label>
+        <label><input type="checkbox" checked={hang} onChange={(event) => setHang(event.target.checked)} /> Hang saves</label>
+      </div>
+      <TerritoryWorkspace key={`${undoOn}-${restoreOn}`} initialData={initial} request={request} preview />
+    </>
   );
 }

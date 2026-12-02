@@ -515,6 +515,7 @@ test("a rejected clear then an edit does not append the note twice", async () =>
     await syncOutbox({
       read: async () => rows,
       send: async (row) => deliverFieldDispo(row, actor, {
+        now: () => Date.parse(at),
         getToken: async () => "token",
         commit: async () => { throw Error("notes use the route"); },
         post: async (_path, init) => {
@@ -1956,6 +1957,7 @@ test("xJOldActionAt refreshes a 31-day actionAt and leaves a parked one alone", 
       const seenAt: string[] = [];
       await syncOutbox(outbox(() => rows, (next) => { rows = next; }, async (row) => {
         await deliverFieldDispo(row, actor, {
+          now: () => Date.parse(at),
           getToken: async () => "token",
           commit: async () => { throw Error("notes use the route"); },
           post: async (_path, init) => {
@@ -2019,6 +2021,7 @@ test("xJOldActionAt refreshes a 31-day actionAt and leaves a parked one alone", 
     const seenAt: string[] = [];
     await syncOutbox(outbox(() => rows, (next) => { rows = next; }, async (row) => {
       await deliverFieldDispo(row, owner, {
+        now: () => Date.parse(at),
         getToken: async () => "token",
         commit: async () => { throw Error("notes use the route"); },
         post: async (_path, init) => {

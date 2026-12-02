@@ -1384,6 +1384,7 @@ function LeadDetailContent({ lead, relatedLeads, currentUser, onClose, onUpdate,
           town={homeowner?.municipality}
           onClose={() => setShowEmpowerBump(false)}
           onSubmit={handleEmpowerSubmit}
+          uid={currentUser.id}
         />
       )}
 

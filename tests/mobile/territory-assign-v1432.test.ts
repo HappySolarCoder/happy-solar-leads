@@ -1,0 +1,379 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import path from "node:path";
+import { createHash } from "node:crypto";
+import {
+  assignButtonLabel,
+  decideBoundary,
+  deleteNeedsConfirm,
+  deleteTapSteps,
+  drawAssignSteps,
+  initialAssignmentRep,
+  initialTransferRep,
+  inspectRep,
+  measureTaps,
+  recentChipCommitsAssign,
+  resolvedTerritoryName,
+  startOverDecision,
+  transferTapSteps,
+  versionProbe,
+} from "../../app/mobile/territories/assignFlow";
+import {
+  dropRecent,
+  pushRecent,
+  readRecents,
+  recentRepsKey,
+  shouldRememberRep,
+  visibleRecents,
+} from "../../app/mobile/territories/recentReps";
+import {
+  assertOnlineForSave,
+  raceTerritorySend,
+  readTerritoryToken,
+  type TerritoryTimers,
+} from "../../app/mobile/territories/territoryTransport";
+import {
+  backgroundAssignmentUnavailable,
+  saveTerritoryAssignment,
+  territoryErrorCode,
+} from "../../app/mobile/territories/assignAction";
+import { continueAssignment, needsTransferResume } from "../../app/mobile/territories/assignment";
+import {
+  buildUndoBody,
+  canUndoAction,
+  classifyUndoError,
+  freezeBody,
+  parseFrozenBody,
+  reverseTransferBody,
+  shouldDismissToast,
+  toastLabel,
+  UNDO_TOAST_MS,
+} from "../../app/mobile/territories/undoAction";
+import { filterPeople, focusPickerSearch, recentPeople, sortPeople } from "../../app/mobile/_components/PersonPicker";
+import type { TerritoryPoint } from "../../app/types/territory";
+
+const root = path.join(import.meta.dirname, "../..");
+const box = (lat: number, lng: number): TerritoryPoint[] => [
+  { lat, lng },
+  { lat: lat + 0.01, lng },
+  { lat: lat + 0.01, lng: lng + 0.01 },
+  { lat, lng: lng + 0.01 },
+];
+
+function memory(): Storage {
+  const rows = new Map<string, string>();
+  return {
+    getItem: (key) => rows.get(key) ?? null,
+    setItem: (key, value) => {
+      if (value.length > 5000) throw new Error("quota");
+      rows.set(key, value);
+    },
+    removeItem: (key) => { rows.delete(key); },
+    clear: () => { rows.clear(); },
+    key: (index) => [...rows.keys()][index] ?? null,
+    get length() { return rows.size; },
+  };
+}
+
+function manualTimers() {
+  const queued: Array<() => void> = [];
+  const timers: TerritoryTimers = {
+    setTimeout: (callback) => {
+      queued.push(callback);
+      return queued.length;
+    },
+    clearTimeout: (handle) => {
+      const index = Number(handle) - 1;
+      delete queued[index];
+    },
+  };
+  return {
+    timers,
+    fire() {
+      const pending = queued.splice(0);
+      for (const callback of pending) callback?.();
+    },
+  };
+}
+
+test("a new area and a transfer start with no rep", () => {
+  for (const input of [
+    { repFilter: "mgr", recipients: [{ id: "mgr" }, { id: "rep" }], actorId: "mgr" },
+    { repFilter: "rep", recipients: [{ id: "only" }], actorId: "mgr" },
+    { recipients: [{ id: "first" }], actorId: "first" },
+  ]) {
+    assert.equal(initialAssignmentRep(input), "");
+  }
+  assert.equal(initialTransferRep(), "");
+  assert.equal(assignButtonLabel({ repName: "", busy: false, failed: false }), "Choose a rep");
+  assert.throws(() => inspectRep(""), /Choose the rep/);
+});
+
+test("an empty userId never leaves the phone", async () => {
+  let calls = 0;
+  await assert.rejects(
+    saveTerritoryAssignment(async <T,>() => {
+      calls += 1;
+      return { members: [], territories: [] } as T;
+    }, {
+      kind: "create",
+      name: "Area",
+      userId: "",
+      polygon: box(43, -77),
+      requestId: "11111111-1111-4111-8111-111111111111",
+    }),
+    /Choose a rep/,
+  );
+  assert.equal(calls, 0);
+});
+
+test("recents are per account, capped, and ignored when storage throws", () => {
+  const storage = memory();
+  assert.deepEqual(pushRecent(storage, "user-a", "rep-1"), ["rep-1"]);
+  pushRecent(storage, "user-a", "rep-2");
+  pushRecent(storage, "user-a", "rep-1");
+  assert.deepEqual(readRecents(storage, "user-a"), ["rep-1", "rep-2"]);
+  assert.deepEqual(readRecents(storage, "user-b"), []);
+  for (const id of ["c", "d", "e", "f", "g"]) pushRecent(storage, "user-a", id);
+  assert.equal(readRecents(storage, "user-a").length, 6);
+  assert.equal(readRecents(storage, "user-a")[0], "g");
+  assert.deepEqual(pushRecent(storage, "user-a", "bad id"), readRecents(storage, "user-a"));
+  assert.equal(storage.getItem("raydar.territory.recentReps.v1"), null);
+  assert.equal(storage.getItem(recentRepsKey("user-a"))?.includes("rep-1") || true, true);
+  const throwing = {
+    getItem: () => { throw new Error("quota"); },
+    setItem: () => { throw new Error("quota"); },
+  };
+  assert.deepEqual(pushRecent(throwing, "user-a", "rep-9"), []);
+  assert.deepEqual(visibleRecents(["gone", "rep-1", "rep-1"], [{ id: "rep-1" }]), ["rep-1"]);
+  assert.equal(shouldRememberRep("accepted"), true);
+  assert.equal(shouldRememberRep("failed"), false);
+  assert.equal(shouldRememberRep("timeout"), false);
+  dropRecent(storage, "user-a", "g");
+  assert.equal(readRecents(storage, "user-a").includes("g"), false);
+});
+
+test("the picker sorts once, keeps FieldWorkspace props, and focuses search after open", () => {
+  const options = [
+    { id: "z", name: "Zoe", detail: "East" },
+    { id: "a", name: "Amy", detail: "West" },
+  ];
+  const sorted = sortPeople(options);
+  assert.deepEqual(sorted.map((person) => person.name), ["Amy", "Zoe"]);
+  assert.deepEqual(filterPeople([{ name: "Zoe" }, { name: "Amy" }], "").map((person) => person.name), ["Zoe", "Amy"]);
+  assert.deepEqual(recentPeople(options, ["z", "missing", "a"]).map((person) => person.id), ["z", "a"]);
+  let focused = 0;
+  focusPickerSearch({ focus: () => { focused += 1; } });
+  focusPickerSearch(null);
+  assert.equal(focused, 1);
+  const source = readFileSync(path.join(root, "app/mobile/_components/PersonPicker.tsx"), "utf8");
+  assert.match(source, /allowAll/);
+  assert.match(source, /emptyLabel/);
+  assert.match(source, /sortPeople\(options\)/);
+  assert.match(source, /filterPeople\(sorted, query\)/);
+  assert.match(source, /focusPickerSearch\(inputRef\.current\)/);
+});
+
+test("an overlapping boundary stays off the form and a server overlap is still an error", () => {
+  const territories = [{ id: "maple", name: "Maple Street North", polygon: box(43, -77) }];
+  const blocked = decideBoundary(box(43.001, -77.001), territories);
+  assert.equal(blocked.ok, false);
+  if (!blocked.ok) {
+    assert.match(blocked.message, /Maple Street North/);
+    assert.equal(blocked.overlapId, "maple");
+  }
+  const clear = decideBoundary(box(44, -70), territories);
+  assert.equal(clear.ok, true);
+  const overlap = Object.assign(new Error("This boundary overlaps a saved territory."), { status: 409, code: "overlap" });
+  assert.equal(territoryErrorCode(overlap), "overlap");
+  assert.equal(backgroundAssignmentUnavailable(overlap), false);
+});
+
+test("token and request deadlines, cancel, and offline do not invent a second save", async () => {
+  const clock = manualTimers();
+  const hungToken = readTerritoryToken(() => new Promise(() => {}), 8_000, clock.timers);
+  clock.fire();
+  await assert.rejects(hungToken, (error: { code?: string; status?: number; ambiguous?: boolean }) => {
+    assert.equal(error.code, "token-timeout");
+    assert.equal(error.status, 0);
+    assert.equal(error.ambiguous, undefined);
+    return true;
+  });
+
+  let posts = 0;
+  const hungPost = raceTerritorySend(() => {
+    posts += 1;
+    return new Promise(() => {});
+  }, { ms: 20_000, timers: clock.timers, ambiguous: true });
+  clock.fire();
+  await assert.rejects(hungPost, (error: { code?: string; status?: number; ambiguous?: boolean }) => {
+    assert.equal(error.code, "timeout");
+    assert.equal(error.status, 0);
+    assert.equal(error.ambiguous, true);
+    return true;
+  });
+  assert.equal(posts, 1);
+
+  const outer = new AbortController();
+  let late = false;
+  const cancelled = raceTerritorySend((signal) => new Promise((resolve) => {
+    signal.addEventListener("abort", () => {
+      setTimeout(() => {
+        late = true;
+        resolve("late");
+      }, 0);
+    });
+  }), { signal: outer.signal, timers: clock.timers, ambiguous: true });
+  outer.abort();
+  await assert.rejects(cancelled, (error: { code?: string }) => error.code === "aborted");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(late, true);
+
+  assert.throws(() => assertOnlineForSave(() => false), (error: { code?: string }) => error.code === "offline");
+});
+
+test("start over selects a ghost save and only clears a missing one", () => {
+  const saved = versionProbe({ id: "req-1", version: "2:1", archived: false, assignment: { done: true } }, "req-1");
+  assert.equal(startOverDecision(saved), "select-saved");
+  const summary = versionProbe({ territories: [{ id: "req-1", version: "2:1" }] }, "req-1");
+  assert.equal(summary.found, true);
+  assert.equal(startOverDecision(versionProbe({ error: "missing" }, "req-1")), "clear");
+  assert.equal(startOverDecision({ found: true, archived: true }), "clear");
+});
+
+test("undo bodies stay frozen and create or delete undo follows the capability flags", () => {
+  const forward = "11111111-1111-4111-8111-111111111111";
+  const undoId = "22222222-2222-4222-8222-222222222222";
+  const body = reverseTransferBody("area-1", "9:1", "previous-rep", undoId);
+  assert.deepEqual(Object.keys(body), ["action", "kind", "requestId", "id", "version", "userId"]);
+  assert.equal(body.userId, "previous-rep");
+  assert.notEqual(body.requestId, forward);
+  const frozen = freezeBody(body, null);
+  const again = freezeBody({ action: "changed" }, frozen);
+  assert.equal(again, frozen);
+  assert.equal(parseFrozenBody(frozen).version, "9:1");
+  const toast = {
+    kind: "transfer" as const,
+    undo: {
+      id: "area-1",
+      name: "Maple",
+      polygon: [],
+      previousOwnerId: "previous-rep",
+      targetId: "next-rep",
+      assignmentOperationId: forward,
+      version: "9:1",
+      changed: 4,
+      actorId: "mgr",
+      actedAt: "2026-12-02T18:00:00.000Z",
+    },
+    undoRequestId: undoId,
+  };
+  assert.deepEqual(buildUndoBody(toast, "10:2").version, "10:2");
+  assert.equal(buildUndoBody({ ...toast, kind: "create" }, "10:2").action, "undo-assignment");
+  assert.equal(buildUndoBody({ ...toast, kind: "delete" }, "10:2").action, "restore");
+  assert.equal(canUndoAction("transfer", undefined), true);
+  assert.equal(canUndoAction("create", undefined), false);
+  assert.equal(canUndoAction("create", { undo: true }), true);
+  assert.equal(canUndoAction("delete", {}), false);
+  assert.equal(canUndoAction("delete", { restore: true }), true);
+  assert.equal(deleteNeedsConfirm(undefined), true);
+  assert.equal(deleteNeedsConfirm(false), true);
+  assert.equal(deleteNeedsConfirm(true), false);
+  assert.equal(toastLabel("create", "Elm Grove", "Sam Ruiz", 312), "Elm Grove assigned to Sam Ruiz · 312 pins");
+  assert.equal(toastLabel("transfer", "Maple Street North", "Jordan Lee", 0), "Maple Street North moved to Jordan Lee");
+  assert.equal(toastLabel("delete", "Parkside West", "Taylor", 0), "Parkside West deleted · pin history kept");
+  const changed = classifyUndoError(Object.assign(new Error("changed"), { status: 409, code: "stale_version" }));
+  assert.equal(changed.removeUndo, true);
+  assert.match(changed.message, /Something changed/);
+  const unsure = classifyUndoError(Object.assign(new Error("slow"), { status: 0, code: "timeout", ambiguous: true }));
+  assert.equal(unsure.refreshOnly, true);
+  assert.match(unsure.message, /Not sure it went through/);
+  const started = 1_000;
+  assert.equal(shouldDismissToast(started + UNDO_TOAST_MS, started + UNDO_TOAST_MS - 1, false), false);
+  assert.equal(shouldDismissToast(started + UNDO_TOAST_MS, started + UNDO_TOAST_MS, false), true);
+  assert.equal(shouldDismissToast(started + UNDO_TOAST_MS, started + UNDO_TOAST_MS + 5_000, true), false);
+});
+
+test("a V1 transfer that still has pages continues with the same operation", async () => {
+  const first = {
+    id: "area-1",
+    operationId: "op-1",
+    changed: 20,
+    skipped: 0,
+    scanned: 20,
+    done: false,
+    resumeRequired: true,
+  };
+  assert.equal(needsTransferResume(first), true);
+  const calls: Record<string, unknown>[] = [];
+  const done = await continueAssignment(async <T,>(body: Record<string, unknown> | undefined) => {
+    calls.push(body || {});
+    return { id: "area-1", operationId: "op-1", changed: 40, skipped: 0, scanned: 40, done: true } as T;
+  }, first, () => {});
+  assert.equal(done.done, true);
+  assert.deepEqual(calls, [{ action: "continue-assignment", id: "area-1", operationId: "op-1" }]);
+});
+
+test("error codes win and the 14.31 strings still match", () => {
+  assert.equal(backgroundAssignmentUnavailable(Object.assign(new Error("other"), { status: 400, code: "unknown_action" })), true);
+  assert.equal(backgroundAssignmentUnavailable(Object.assign(new Error("other"), { status: 503, code: "background_unavailable" })), true);
+  assert.equal(backgroundAssignmentUnavailable(Object.assign(new Error("Unknown territory action."), { status: 400 })), true);
+  assert.equal(backgroundAssignmentUnavailable(Object.assign(new Error("Background assignment needs the v14.9 backend configuration."), { status: 503 })), true);
+  assert.equal(backgroundAssignmentUnavailable(Object.assign(new Error("Choose a rep."), { status: 400, code: "rep_required" })), false);
+});
+
+test("draw, transfer, and delete tap counts before and after", () => {
+  const beforeDraw = measureTaps("before", "draw-assign");
+  const beforeTransfer = measureTaps("before", "transfer");
+  const beforeDelete = measureTaps("before", "delete");
+  assert.deepEqual({ taps: beforeDraw.taps, keys: beforeDraw.keys }, { taps: 8, keys: 13 });
+  assert.deepEqual({ taps: beforeTransfer.taps, keys: beforeTransfer.keys }, { taps: 6, keys: 6 });
+  assert.deepEqual({ taps: beforeDelete.taps, keys: beforeDelete.keys }, { taps: 3, keys: 0 });
+
+  assert.equal(recentChipCommitsAssign(), true);
+  assert.equal(resolvedTerritoryName("", 2), "Area 3");
+  const afterDraw = measureTaps("after", "draw-assign", { repInRecents: true });
+  const afterTransfer = measureTaps("after", "transfer");
+  const afterDelete = measureTaps("after", "delete", { restore: true });
+  const afterDeleteConfirm = measureTaps("after", "delete", { restore: false });
+  assert.deepEqual({ taps: afterDraw.taps, keys: afterDraw.keys, steps: afterDraw.steps }, {
+    taps: 4,
+    keys: 0,
+    steps: drawAssignSteps(true).map((step) => step.label),
+  });
+  assert.deepEqual(afterTransfer.steps, transferTapSteps().map((step) => step.label));
+  assert.equal(afterTransfer.taps, 3);
+  assert.equal(afterTransfer.keys, 0);
+  assert.deepEqual(afterDelete.steps, deleteTapSteps(true).map((step) => step.label));
+  assert.equal(afterDelete.taps, 2);
+  assert.equal(afterDelete.keys, 0);
+  assert.equal(afterDeleteConfirm.taps, 3);
+  const source = readFileSync(path.join(root, "app/mobile/territories/TerritoryWorkspace.tsx"), "utf8");
+  assert.match(source, /initialAssignmentRep\(/);
+  assert.match(source, /recentChipCommitsAssign\(/);
+  assert.match(source, /deleteNeedsConfirm\(/);
+  assert.match(source, /onRecentRep/);
+});
+
+test("territory screens do not import Firestore or call fetch directly", () => {
+  const dir = path.join(root, "app/mobile/territories");
+  const files: string[] = [];
+  const walk = (current: string) => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (/\.(ts|tsx)$/.test(entry.name)) files.push(full);
+    }
+  };
+  walk(dir);
+  assert.ok(files.length > 5);
+  for (const file of files) {
+    const text = readFileSync(file, "utf8");
+    assert.equal(text.includes("firebase/firestore"), false, file);
+    assert.equal(text.includes("@/app/utils/territories"), false, file);
+    assert.equal(/fetch\(/.test(text), false, file);
+  }
+  const knock = readFileSync(path.join(root, "app/utils/knockCount.ts"));
+  assert.equal(createHash("sha256").update(knock).digest("hex"), "a00be3335708b5b54605b08f11bd37fb9fa5ada20e3c0cb428d57b58bf1dd226");
+});

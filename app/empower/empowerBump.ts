@@ -244,6 +244,22 @@ export function storedEmpowerState(
   return readDrafts(storage, uid).find((row) => row.draftId === draftId)?.state ?? null;
 }
 
+/**
+ * The queued draft for this rep and door, newest if several were stored.
+ * Sent, ambiguous, and rejected drafts are not reused.
+ */
+export function queuedDraftFor(
+  uid: string | undefined,
+  leadId: string,
+  storage?: Pick<Storage, "getItem" | "setItem">,
+) {
+  if (!uid || !leadId) return null;
+  const matches = readDrafts(storage ?? browserStorage(), uid).filter(
+    (row) => row.state === "queued" && row.payload.leadId === leadId,
+  );
+  return matches.length ? matches[matches.length - 1] : null;
+}
+
 /** Queued office calls for this rep and door. Ambiguous drafts are not pending. */
 export function empowerBumpPending(
   uid: string | undefined,

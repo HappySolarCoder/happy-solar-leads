@@ -182,6 +182,7 @@ test("permission-denied uses /api/field/dispo and a later 403 parks the body rea
     },
     report: async (userId) => {
       await reportParked(userId, {
+        now: () => Date.parse(at),
         probe: async () => 200,
         post: async (items) => {
           posted.push(...items);
@@ -759,6 +760,7 @@ test("reason codes are the shared dispo and sync-report list", async () => {
   });
   const sent: { reasonCode?: string }[] = [];
   await reportParked("rep", {
+    now: () => Date.parse(at),
     probe: async () => 204,
     post: async (items) => {
       sent.push(...items);
@@ -1009,6 +1011,7 @@ test("sync-report sends extended gps keys, strips them once on a named 400, and 
   });
   const bodies: ReturnType<typeof syncReportItem>[][] = [];
   const first = await reportParked("rep", {
+    now: () => Date.parse(at),
     probe: async () => 204,
     post: async (items) => {
       bodies.push(items);
@@ -1042,6 +1045,7 @@ test("sync-report sends extended gps keys, strips them once on a named 400, and 
     attempts: 0,
   });
   const reports = await reportParked("rep", {
+    now: () => Date.parse(at),
     probe: async () => 204,
     post: async (items) => {
       assert.equal(items[0]?.gpsUnverifiedReason, undefined);
@@ -1063,12 +1067,12 @@ test("native requests carry the build headers and web fetch calls carry neither"
     headers: { Authorization: "Bearer test-only", "Content-Type": "application/json" },
     body: "{}",
   }, async (request) => {
-    assert.equal(request.headers?.["X-Raydar-Build"], "177");
+    assert.equal(request.headers?.["X-Raydar-Build"], "178");
     assert.equal(request.headers?.["X-Raydar-Platform"], "ios");
     return { status: 200, data: "{}", headers: {}, url: request.url };
   }, "ios");
   await nativeApiFetch("/api/field/dispo", { method: "GET" }, async (request) => {
-    assert.equal(request.headers?.["X-Raydar-Build"], "177");
+    assert.equal(request.headers?.["X-Raydar-Build"], "178");
     assert.equal(request.headers?.["X-Raydar-Platform"], "android");
     return { status: 200, data: "{}", headers: {}, url: request.url };
   }, "android");

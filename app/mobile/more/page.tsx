@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import AppointmentSyncPanel from "../_components/AppointmentSyncPanel";
 import { signOut } from "@/app/utils/auth";
+import { openBloom } from "@/app/utils/bloom";
 import { canManageUsers, canAssignLeads } from "@/app/types";
 import {
   MobileHeader,
@@ -107,6 +108,16 @@ export default function MorePage() {
           <p>Everything you need for a good day in the field.</p>
         </div>
         <div className="rm-agenda">
+          <button type="button" className="rm-menu-row rm-bloom-row" onClick={() => { void openBloom(); }}>
+            <span className="rm-metric-icon sage">
+              <ArrowUpRight size={21} />
+            </span>
+            <span>
+              <strong>Open Bloom</strong>
+              <small>Company tools, in a browser you can close</small>
+            </span>
+            <ArrowUpRight size={19} />
+          </button>
           {links.map(({ href, title, text, icon: Icon }) => (
             <Link href={href} className="rm-menu-row" key={href}>
               <span className="rm-metric-icon sage">

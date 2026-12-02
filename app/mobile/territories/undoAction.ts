@@ -1,0 +1,147 @@
+/** Undo bodies are built here so the JSON key order stays the server fingerprint. */
+
+export const UNDO_TOAST_MS = 10_000;
+export const UNDO_FINISH_WAIT_MS = 60_000;
+/** Each undo-assignment / restore POST already pages on the server (10). Re-send until done. */
+export const UNDO_RESENDS = 30;
+
+export const UNDO_CHANGED_MESSAGE = "Something changed. Refresh and try again.";
+export const UNDO_UNSURE_MESSAGE = "Not sure it went through. Check the list.";
+export const MOVED_BACK_LABEL = (pins: number) => `Moved back · ${pins} pins`;
+
+export type UndoKind = "create" | "transfer" | "delete";
+
+export type UndoSnapshot = {
+  id: string;
+  name: string;
+  polygon: { lat: number; lng: number }[];
+  previousOwnerId: string;
+  targetId: string;
+  assignmentOperationId: string;
+  version: string;
+  changed: number;
+  actorId: string;
+  actedAt: string;
+};
+
+export type UndoToastModel = {
+  kind: UndoKind;
+  label: string;
+  expiresAt: number;
+  undo: UndoSnapshot;
+  undoRequestId: string;
+  /** Frozen JSON of the first attempt. Retries parse this and do not rebuild. */
+  pendingUndoBody: string | null;
+  undoing: boolean;
+  error: string;
+  canUndo: boolean;
+  /** Transfer undo waits until the forward assignment is done. */
+  finishing: boolean;
+  refreshOnly: boolean;
+};
+
+export function toastLabel(kind: UndoKind, name: string, rep: string, pins: number) {
+  if (kind === "create") return `${name} assigned to ${rep} · ${pins} pins`;
+  if (kind === "transfer") return `${name} moved to ${rep}`;
+  return `${name} deleted · pin history kept`;
+}
+
+export function canUndoAction(kind: UndoKind, capabilities: { undo?: boolean; restore?: boolean } | undefined) {
+  if (kind === "transfer") return true;
+  if (kind === "create") return capabilities?.undo === true;
+  return capabilities?.restore === true;
+}
+
+export function undoAssignmentBody(id: string, version: string, requestId: string) {
+  return { action: "undo-assignment", requestId, id, version };
+}
+
+export function restoreBody(id: string, version: string, requestId: string) {
+  return { action: "restore", requestId, id, version };
+}
+
+/** Reverse transfer. Same key order as transferBody in assignAction. */
+export function reverseTransferBody(id: string, version: string, previousOwnerId: string, requestId: string) {
+  return { action: "begin-assignment", kind: "transfer", requestId, id, version, userId: previousOwnerId };
+}
+
+export function buildUndoBody(toast: Pick<UndoToastModel, "kind" | "undo" | "undoRequestId">, version: string) {
+  if (toast.kind === "create") return undoAssignmentBody(toast.undo.id, version, toast.undoRequestId);
+  if (toast.kind === "delete") return restoreBody(toast.undo.id, version, toast.undoRequestId);
+  return reverseTransferBody(toast.undo.id, version, toast.undo.previousOwnerId, toast.undoRequestId);
+}
+
+export function freezeBody(body: Record<string, unknown>, frozen: string | null) {
+  if (frozen) return frozen;
+  return JSON.stringify(body);
+}
+
+export function parseFrozenBody(frozen: string): Record<string, unknown> {
+  return JSON.parse(frozen) as Record<string, unknown>;
+}
+
+export function shouldDismissToast(expiresAt: number, now: number, undoing: boolean) {
+  if (undoing) return false;
+  return now >= expiresAt;
+}
+
+export function resumeExpiry(remainingMs: number, now: number) {
+  return now + remainingMs;
+}
+
+type Progress = {
+  done?: boolean;
+  changed?: number;
+  id?: string;
+  operationId?: string;
+  replayed?: boolean;
+  resumeRequired?: boolean;
+};
+
+export async function postUntilDone(
+  request: (body: Record<string, unknown>) => Promise<Progress>,
+  firstBody: Record<string, unknown>,
+  mode: UndoKind,
+): Promise<{ done: boolean; changed: number }> {
+  const first = await request(firstBody);
+  if (mode === "create") {
+    let page = first;
+    let guard = 0;
+    while (page.done === false && guard < UNDO_RESENDS) {
+      const before = page.changed;
+      page = await request(firstBody);
+      guard += 1;
+      if (page.done === false && page.changed === before) {
+        throw new Error("The undo stopped advancing. Please retry.");
+      }
+    }
+    return { done: page.done !== false, changed: page.changed || 0 };
+  }
+  let page = first;
+  let guard = 0;
+  while (page.done === false && guard < UNDO_RESENDS) {
+    const id = String(page.id || firstBody.id || "");
+    const operationId = String(page.operationId || firstBody.requestId || "");
+    page = await request({ action: "continue-assignment", id, operationId });
+    guard += 1;
+  }
+  return { done: page.done !== false, changed: page.changed || 0 };
+}
+
+export function classifyUndoError(error: unknown): { message: string; removeUndo: boolean; refreshOnly: boolean } {
+  const status = error && typeof error === "object" && typeof (error as { status?: unknown }).status === "number"
+    ? (error as { status: number }).status
+    : undefined;
+  const code = error && typeof error === "object" && typeof (error as { code?: unknown }).code === "string"
+    ? (error as { code: string }).code
+    : "";
+  const ambiguous = !!error && typeof error === "object" && (error as { ambiguous?: unknown }).ambiguous === true;
+  if (ambiguous || code === "timeout") {
+    return { message: UNDO_UNSURE_MESSAGE, removeUndo: false, refreshOnly: true };
+  }
+  if (status === 409 || code === "stale_version" || code === "overlap" || code === "nothing_to_undo") {
+    return { message: UNDO_CHANGED_MESSAGE, removeUndo: true, refreshOnly: false };
+  }
+  const message = error instanceof Error && error.message ? error.message : "Please try again.";
+  return { message, removeUndo: false, refreshOnly: false };
+}

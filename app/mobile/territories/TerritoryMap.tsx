@@ -24,6 +24,11 @@ type Props = {
   onPoint: (p: TerritoryPoint) => void;
   onEdit: (points: TerritoryPoint[]) => void;
   onSelect: (id: string) => void;
+  /** Sheet height in CSS pixels. fitBounds keeps the polygon above it. */
+  bottomInset?: number;
+  /** Territory the new boundary overlaps. Drawn so the conflict is visible before the form opens. */
+  overlapId?: string;
+  mapMessage?: string;
 };
 export default function TerritoryMap(props: Props) {
   const root = useRef<HTMLDivElement>(null),
@@ -40,6 +45,15 @@ export default function TerritoryMap(props: Props) {
   const [panMode, setPanMode] = useState(false);
   const firstFit = useRef(false),
     selectedFit = useRef("");
+  const inset = props.bottomInset || 0;
+  function fitOptions(maxZoom: number, base = 24): L.FitBoundsOptions {
+    return {
+      paddingTopLeft: [base, base],
+      paddingBottomRight: [base, base + inset],
+      animate: false,
+      maxZoom,
+    };
+  }
   useEffect(() => {
     if (!root.current) return;
     const m = L.map(root.current, {
@@ -221,10 +235,10 @@ export default function TerritoryMap(props: Props) {
       m = map.current;
     if (!p || !m) return;
     if (p.bounds)
-      m.fitBounds(p.bounds, { padding: [24, 24], maxZoom: 15, animate: false });
+      m.fitBounds(p.bounds, fitOptions(15));
     else m.setView([p.lat, p.lng], 14, { animate: false });
     firstFit.current = true;
-  }, [props.searchPlace]);
+  }, [props.searchPlace, inset]);
   useEffect(() => {
     if (!base.current) return;
     base.current.clearLayers();
@@ -263,9 +277,9 @@ export default function TerritoryMap(props: Props) {
       const polygon = L.polygon(
         t.polygon.map((p) => [p.lat, p.lng]),
         {
-          color: t.userColor,
-          weight: t.id === props.selectedId ? 4 : 2,
-          fillOpacity: t.id === props.selectedId ? 0.2 : 0.07,
+          color: t.id === props.overlapId ? "#B3261E" : t.userColor,
+          weight: t.id === props.selectedId || t.id === props.overlapId ? 4 : 2,
+          fillOpacity: t.id === props.overlapId ? 0.28 : t.id === props.selectedId ? 0.2 : 0.07,
           bubblingMouseEvents: false,
           interactive: !props.drawing,
         }
@@ -281,7 +295,7 @@ export default function TerritoryMap(props: Props) {
       selectedFit.current = t.id;
       map.current.fitBounds(
         L.latLngBounds(t.polygon.map((p) => [p.lat, p.lng])),
-        { padding: [42, 42], animate: false, maxZoom: 17 }
+        fitOptions(17, 42)
       );
       firstFit.current = true;
     } else if (!firstFit.current && props.territories.length) {
@@ -289,15 +303,11 @@ export default function TerritoryMap(props: Props) {
         t.polygon.map((p) => L.latLng(p.lat, p.lng))
       );
       if (points.length)
-        map.current.fitBounds(L.latLngBounds(points), {
-          padding: [32, 32],
-          animate: false,
-          maxZoom: 15,
-        });
+        map.current.fitBounds(L.latLngBounds(points), fitOptions(15, 32));
       firstFit.current = true;
     }
     if (!props.selectedId) selectedFit.current = "";
-  }, [props.territories, props.selectedId, props.drawing]);
+  }, [props.territories, props.selectedId, props.drawing, props.overlapId, inset]);
   useEffect(() => {
     if (!draft.current) return;
     draft.current.clearLayers();
@@ -340,7 +350,14 @@ export default function TerritoryMap(props: Props) {
         })
       )
     );
-  }, [props.points, props.candidates, props.drawingTool]);
+    // Only when a caller opts in. Request Territory keeps today's fit.
+    if (inset > 0 && props.points.length >= 3 && map.current) {
+      map.current.fitBounds(
+        L.latLngBounds(props.points.map((p) => [p.lat, p.lng])),
+        fitOptions(17),
+      );
+    }
+  }, [props.points, props.candidates, props.drawingTool, inset]);
   async function locate() {
     setMessage("Finding your location…");
     try {
@@ -397,11 +414,11 @@ export default function TerritoryMap(props: Props) {
             : `Tap each corner • ${props.points.length} corners`}
         </p>
       )}
-      {message && (
-        <p className="rt-map-message" role="status">
-          {message}
-        </p>
-      )}
+      {props.mapMessage ? (
+        <p className="rt-map-message" role="alert">{props.mapMessage}</p>
+      ) : message ? (
+        <p className="rt-map-message" role="status">{message}</p>
+      ) : null}
     </div>
   );
 }

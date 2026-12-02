@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Search, X, ChevronDown, Check } from "lucide-react";
 import MobileDialog from "./MobileDialog";
@@ -8,6 +8,40 @@ import {
   chooseSearchedPerson,
 } from "../_lib/assigneePicker";
 export type PersonOption = { id: string; name: string; detail?: string };
+
+/** Sort once per options change. Filtering must not sort again. */
+export function sortPeople<T extends { name: string }>(options: readonly T[]): T[] {
+  return [...options].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function filterPeople<T extends { name: string; detail?: string }>(
+  sorted: readonly T[],
+  query: string,
+): T[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [...sorted];
+  return sorted.filter((person) =>
+    `${person.name} ${person.detail || ""}`.toLowerCase().includes(needle),
+  );
+}
+
+export function recentPeople<T extends { id: string }>(options: readonly T[], recent: readonly string[] | undefined): T[] {
+  if (!recent?.length) return [];
+  const byId = new Map(options.map((person) => [person.id, person]));
+  const picked: T[] = [];
+  for (const id of recent) {
+    const person = byId.get(id);
+    if (!person || picked.some((item) => item.id === person.id)) continue;
+    picked.push(person);
+    if (picked.length >= 6) break;
+  }
+  return picked;
+}
+
+/** Focus the search field after showModal(), which otherwise focuses Close. */
+export function focusPickerSearch(input: { focus(): void } | null | undefined) {
+  input?.focus();
+}
 
 function blurActiveField() {
   const active = document.activeElement;
@@ -22,6 +56,8 @@ export default function PersonPicker({
   disabled = false,
   emptyLabel = "Choose a user",
   allowAll = false,
+  recent,
+  signalOpen = 0,
 }: {
   label: string;
   value: string;
@@ -30,24 +66,39 @@ export default function PersonPicker({
   disabled?: boolean;
   emptyLabel?: string;
   allowAll?: boolean;
+  /** Ids, newest first. Rendered as a Recent section. Unknown ids are skipped. */
+  recent?: string[];
+  /** Increment to open the dialog from a parent control such as All reps. */
+  signalOpen?: number;
 }) {
   const anchorRef = useRef<HTMLButtonElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false),
     [query, setQuery] = useState(""),
     [page, setPage] = useState(0),
     [host, setHost] = useState<HTMLElement | null>(null);
   const selected = options.find((x) => x.id === value);
-  const matches = useMemo(
-    () =>
-      options
-        .filter((x) =>
-          `${x.name} ${x.detail || ""}`
-            .toLowerCase()
-            .includes(query.trim().toLowerCase())
-        )
-        .sort((a, b) => a.name.localeCompare(b.name)),
-    [options, query]
-  );
+  const sorted = useMemo(() => sortPeople(options), [options]);
+  const matches = useMemo(() => filterPeople(sorted, query), [sorted, query]);
+  const recentOptions = useMemo(() => recentPeople(options, recent), [options, recent]);
+  useEffect(() => {
+    if (!open) return;
+    if (typeof requestAnimationFrame !== "function") {
+      focusPickerSearch(inputRef.current);
+      return;
+    }
+    const frame = requestAnimationFrame(() => focusPickerSearch(inputRef.current));
+    return () => cancelAnimationFrame(frame);
+  }, [open]);
+  const openedAt = useRef(signalOpen);
+  useEffect(() => {
+    if (signalOpen === openedAt.current) return;
+    openedAt.current = signalOpen;
+    setQuery("");
+    setPage(0);
+    setHost(assigneeDialogHost(anchorRef.current, document.body));
+    setOpen(true);
+  }, [signalOpen]);
   const close = () => {
     blurActiveField();
     setOpen(false);
@@ -82,7 +133,7 @@ export default function PersonPicker({
           <label className="rm-search">
             <Search size={18} />
             <input
-              autoFocus
+              ref={inputRef}
               aria-label="Search users"
               placeholder="Search names"
               value={query}
@@ -93,6 +144,28 @@ export default function PersonPicker({
             />
           </label>
           <div className="rm-person-results">
+            {!query && page === 0 && recentOptions.length > 0 && (
+              <div className="rm-person-recent">
+                <p>Recent</p>
+                {recentOptions.map((person) => (
+                  <button
+                    key={`recent-${person.id}`}
+                    type="button"
+                    onPointerDown={(e) => {
+                      if (e.isPrimary) e.preventDefault();
+                    }}
+                    onClick={() => choose(person.id)}
+                    aria-label={`Select ${person.name}`}
+                  >
+                    <span>
+                      <strong>{person.name}</strong>
+                      {person.detail && <small>{person.detail}</small>}
+                    </span>
+                    {value === person.id && <Check size={18} />}
+                  </button>
+                ))}
+              </div>
+            )}
             {allowAll && page === 0 && !query && (
               <button
                 type="button"

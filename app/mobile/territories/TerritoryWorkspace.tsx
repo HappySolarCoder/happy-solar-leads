@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
@@ -30,9 +30,44 @@ import MobileDialog from "../_components/MobileDialog";
 import {
   retryTerritoryAssignment,
   saveTerritoryAssignment,
+  territoryErrorCode,
   TerritoryAssignmentPaused,
 } from './assignAction';
 import { deleteUserTerritories } from './deleteTerritories';
+import { isDeviceOnline } from '@/app/utils/connectivity';
+import {
+  areaLabel,
+  assignButtonLabel,
+  autoAreaName,
+  decideBoundary,
+  deleteAllTitle,
+  deleteNeedsConfirm,
+  initialAssignmentRep,
+  initialTransferRep,
+  inspectRep,
+  recentChipCommitsAssign,
+  resolvedTerritoryName,
+  startOverDecision,
+  versionProbe,
+  youDetail,
+} from './assignFlow';
+import { dropRecent, pushRecent, readRecents, shouldRememberRep, visibleRecents, type RecentStorage } from './recentReps';
+import { isAmbiguousTerritoryError, STILL_SAVING_MESSAGE, territoryFailure, TERRITORY_STILL_SAVING_MS } from './territoryTransport';
+import {
+  buildUndoBody,
+  canUndoAction,
+  classifyUndoError,
+  freezeBody,
+  MOVED_BACK_LABEL,
+  parseFrozenBody,
+  postUntilDone,
+  toastLabel,
+  UNDO_FINISH_WAIT_MS,
+  UNDO_TOAST_MS,
+  type UndoToastModel,
+} from './undoAction';
+import RepStrip from './_components/RepStrip';
+import UndoToast from './_components/UndoToast';
 const TerritoryMap = dynamic(() => import("./TerritoryMap"), {
   ssr: false,
   loading: () => (
@@ -40,13 +75,15 @@ const TerritoryMap = dynamic(() => import("./TerritoryMap"), {
   ),
 });
 export type TerritoryData = {
-  capabilities?: {pagedAssignments?: boolean; backgroundAssignments?: boolean};
+  capabilities?: {pagedAssignments?: boolean; backgroundAssignments?: boolean; undo?: boolean; restore?: boolean};
   actor: TerritoryMember;
   members: TerritoryMember[];
   territories: ManagedTerritory[];
 };
+export type TerritoryRequestOptions = { signal?: AbortSignal; version?: string };
 export type TerritoryRequest = <T = TerritoryData>(
-  body?: Record<string, unknown>
+  body?: Record<string, unknown>,
+  options?: TerritoryRequestOptions,
 ) => Promise<T>;
 const NO_CANDIDATES: TerritoryReview["candidates"] = [];
 export default function TerritoryWorkspace({
@@ -81,8 +118,25 @@ export default function TerritoryWorkspace({
   const [collapsed, setCollapsed] = useState(false);
   const [boundaryComplete, setBoundaryComplete] = useState(false);
   const [searchPlace, setSearchPlace] = useState<Place | null>(null);
+  const [nameTouched, setNameTouched] = useState(false);
+  const [mapError, setMapError] = useState("");
+  const [overlapId, setOverlapId] = useState("");
+  const [reassigning, setReassigning] = useState(false);
+  const [pickerSignal, setPickerSignal] = useState(0);
+  const [transferPicker, setTransferPicker] = useState(0);
+  const [slow, setSlow] = useState(false);
+  const [offline, setOffline] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const [failedSave, setFailedSave] = useState(false);
+  const [toast, setToast] = useState<UndoToastModel | null>(null);
+  const [recents, setRecents] = useState<string[]>([]);
+  const [bottomInset, setBottomInset] = useState(0);
   const pending = useRef<{ key: string; requestId: string } | null>(null),
     lock = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const slowTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const offlineRetry = useRef<null | (() => Promise<void>)>(null);
+  const autoRetried = useRef(false);
   const selectedArea = data.territories.find((t) => t.id === selected);
   const recipients = useMemo(
     () => data.members.filter(mayReceiveTerritory),
@@ -93,9 +147,9 @@ export default function TerritoryWorkspace({
       recipients.map((m) => ({
         id: m.id,
         name: m.name,
-        detail: m.team || m.role,
+        detail: youDetail(data.actor.id, m.id, m.team || m.role || ""),
       })),
-    [recipients]
+    [recipients, data.actor.id]
   );
   const userOptions = useMemo(() => {
     const counts = new Map<string, number>();
@@ -105,16 +159,32 @@ export default function TerritoryWorkspace({
     return data.members.map((m) => ({
       id: m.id,
       name: m.name,
-      detail: `${counts.get(m.id) || 0} territories · ${
-        m.team || m.role || "Team member"
-      }`,
+      detail: youDetail(
+        data.actor.id,
+        m.id,
+        `${counts.get(m.id) || 0} territories · ${m.team || m.role || "Team member"}`,
+      ),
     }));
-  }, [data.members, data.territories]);
+  }, [data.members, data.territories, data.actor.id]);
   const mapAreas = useMemo(
     () => data.territories.filter((t) => !repFilter || t.userId === repFilter),
     [data.territories, repFilter]
   );
+  const visibleRecentIds = useMemo(
+    () => visibleRecents(recents, recipients),
+    [recents, recipients],
+  );
+  const visibleRecentChips = useMemo(
+    () => visibleRecentIds.flatMap((id) => {
+      const member = recipients.find((item) => item.id === id);
+      return member ? [{ id, name: member.name, detail: youDetail(data.actor.id, id, member.team || member.role || "") }] : [];
+    }),
+    [visibleRecentIds, recipients, data.actor.id],
+  );
   const filterUser = data.members.find((m) => m.id === repFilter);
+  const filterChip = filterUser && recipients.some((member) => member.id === filterUser.id)
+    ? { id: filterUser.id, name: filterUser.name }
+    : null;
   const areas = useMemo(
     () =>
       data.territories
@@ -128,15 +198,46 @@ export default function TerritoryWorkspace({
         .sort((a, b) => a.name.localeCompare(b.name)),
     [data.territories, filter, repFilter]
   );
+  function storage(): RecentStorage {
+    if (typeof window === "undefined") return null;
+    try {
+      return window.localStorage;
+    } catch {
+      return null;
+    }
+  }
+  function liveRequest<T>(body?: Record<string, unknown>, options?: TerritoryRequestOptions) {
+    return request<T>(body, { ...options, signal: options?.signal ?? abortRef.current?.signal });
+  }
+  function armSlow() {
+    if (slowTimer.current) clearTimeout(slowTimer.current);
+    slowTimer.current = setTimeout(() => setSlow(true), TERRITORY_STILL_SAVING_MS);
+  }
+  function clearSlow() {
+    if (slowTimer.current) clearTimeout(slowTimer.current);
+    slowTimer.current = null;
+    setSlow(false);
+  }
   async function run(fn: () => Promise<void>) {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
     setError("");
+    const controller = new AbortController();
+    abortRef.current = controller;
+    armSlow();
+    let offlineHit = false;
     try {
       await fn();
     } catch (e) {
       setCollapsed(false);
+      const code = territoryErrorCode(e);
+      if (code !== "aborted") setFailedSave(true);
+      if (code === "offline" && !autoRetried.current) {
+        offlineHit = true;
+        offlineRetry.current = () => run(fn);
+      }
+      if (isAmbiguousTerritoryError(e)) setLocked(true);
       setError(e instanceof Error ? e.message : "Please try again.");
       if (e instanceof TerritoryAssignmentPaused) {
         setNotice("");
@@ -147,10 +248,22 @@ export default function TerritoryWorkspace({
     } finally {
       lock.current = false;
       setBusy(false);
+      clearSlow();
+      if (abortRef.current === controller) abortRef.current = null;
+      if (offlineHit && isDeviceOnline() && offlineRetry.current && !autoRetried.current) {
+        const retry = offlineRetry.current;
+        offlineRetry.current = null;
+        autoRetried.current = true;
+        queueMicrotask(() => { void retry(); });
+      }
     }
   }
+  function userRun(fn: () => Promise<void>) {
+    autoRetried.current = false;
+    return run(fn);
+  }
   async function reload() {
-    setData(await request());
+    setData(await liveRequest());
   }
   function start() {
     setCollapsed(true);
@@ -161,9 +274,15 @@ export default function TerritoryWorkspace({
     setPoints([]);
     setReview(null);
     setName("");
-    setRep(repFilter || recipients[0]?.id || "");
+    setNameTouched(false);
+    setRep(initialAssignmentRep({ repFilter, recipients, actorId: data.actor.id }));
     setError("");
+    setMapError("");
+    setOverlapId("");
     setNotice("");
+    setLocked(false);
+    setFailedSave(false);
+    setReassigning(false);
     pending.current = null;
   }
   function cancel() {
@@ -174,32 +293,43 @@ export default function TerritoryWorkspace({
     setPoints([]);
     setReview(null);
     setError("");
+    setMapError("");
+    setOverlapId("");
+    setLocked(false);
+    setFailedSave(false);
+    setReassigning(false);
     pending.current = null;
   }
   function redraw(tool = drawingTool) {
+    if (locked) return;
     setDrawingTool(tool);
     setMode("draw");
     setBoundaryComplete(false);
     setPoints([]);
     setReview(null);
     setError("");
+    setMapError("");
+    setOverlapId("");
     setCollapsed(true);
     pending.current = null;
   }
   function finishBoundary(next = points) {
-    try {
-      if (next.length < 3) return;
-      setPoints(validateTerritoryPolygon(next));
-      setBoundaryComplete(true);
-      setError("");
-    } catch (e) {
-      setPoints(next);
-      setDrawingTool("corners");
+    if (next.length < 3) return;
+    const decision = decideBoundary(next, data.territories);
+    setPoints(decision.points);
+    if (!decision.ok) {
       setBoundaryComplete(false);
-      setError(
-        e instanceof Error ? e.message : "Redraw the boundary and try again."
-      );
+      setCollapsed(true);
+      setMapError(decision.message);
+      setOverlapId(decision.overlapId);
+      setError("");
+      if (!decision.overlapId) setDrawingTool("corners");
+      return;
     }
+    setMapError("");
+    setOverlapId("");
+    setBoundaryComplete(true);
+    setError("");
     setCollapsed(false);
   }
   function addPoint(p: TerritoryPoint) {
@@ -215,24 +345,85 @@ export default function TerritoryWorkspace({
           : prev
       );
   }
-  async function inspect() {
-    await run(async () => {
-      if (!boundaryComplete)
-        throw new Error("Finish your boundary on the map first.");
+  function capturedContext(userId: string, previousOwnerId = ""): {
+    actorId: string;
+    actedAt: string;
+    previousOwnerId: string;
+    repName: string;
+    polygon: TerritoryPoint[];
+    targetId: string;
+  } {
+    return {
+      actorId: data.actor.id,
+      actedAt: new Date().toISOString(),
+      previousOwnerId,
+      repName: recipients.find((member) => member.id === userId)?.name || "Rep",
+      polygon: points.map((point) => ({ ...point })),
+      targetId: userId,
+    };
+  }
+  async function assignTo(userId: string, explicitName?: string) {
+    const count = data.territories.length;
+    const typed = explicitName ?? (nameTouched ? name : autoAreaName(
+      recipients.find((member) => member.id === userId)?.name || "Rep",
+      count,
+    ));
+    const finalName = resolvedTerritoryName(typed, count);
+    const context = capturedContext(userId);
+    await userRun(async () => {
+      if (!boundaryComplete) throw new Error("Finish your boundary on the map first.");
       validateTerritoryPolygon(points);
-      if (!name.trim()) throw new Error("Give your territory a short name.");
-      if (!rep) throw new Error("Choose the rep who will work this area.");
-      await mutate({ action: "create", name: name.trim(), userId: rep, polygon: points });
+      inspectRep(userId);
+      await mutate({ action: "create", name: finalName, userId, polygon: points }, context);
     });
   }
-  async function mutate(body: Record<string, unknown>) {
+  async function inspect() {
+    await assignTo(rep, nameTouched ? name : undefined);
+  }
+  function publishToast(
+    kind: UndoToastModel["kind"],
+    context: { actorId: string; actedAt: string; previousOwnerId: string; repName: string; polygon: TerritoryPoint[]; targetId: string },
+    saved: { id: string; name: string; changed: number; version: string; finishing: boolean; operationId: string },
+    capabilities: TerritoryData["capabilities"],
+  ) {
+    setToast({
+      kind,
+      label: toastLabel(kind, saved.name, context.repName, saved.changed),
+      expiresAt: Date.now() + UNDO_TOAST_MS,
+      undo: {
+        id: saved.id,
+        name: saved.name,
+        polygon: context.polygon,
+        previousOwnerId: context.previousOwnerId,
+        targetId: context.targetId,
+        assignmentOperationId: saved.operationId,
+        version: saved.version,
+        changed: saved.changed,
+        actorId: context.actorId,
+        actedAt: context.actedAt,
+      },
+      undoRequestId: crypto.randomUUID(),
+      pendingUndoBody: null,
+      undoing: false,
+      error: "",
+      canUndo: canUndoAction(kind, capabilities),
+      finishing: saved.finishing,
+      refreshOnly: false,
+    });
+  }
+  async function mutate(
+    body: Record<string, unknown>,
+    context?: { actorId: string; actedAt: string; previousOwnerId: string; repName: string; polygon: TerritoryPoint[]; targetId: string },
+  ) {
     const key = JSON.stringify(body);
-    if (pending.current?.key !== key)
+    if (!(locked && pending.current) && pending.current?.key !== key) {
       pending.current = { key, requestId: crypto.randomUUID() };
-    const requestId = pending.current.requestId;
+    }
+    if (!isDeviceOnline()) throw territoryFailure("offline");
+    const requestId = pending.current!.requestId;
     if (body.action === "create" || body.action === "transfer") {
       const outcome = await saveTerritoryAssignment(
-        request,
+        liveRequest,
         body.action === "create"
           ? {
               kind: "create",
@@ -250,56 +441,190 @@ export default function TerritoryWorkspace({
             },
         {
           onSummary: (summary) => setData(summary as TerritoryData),
-          onProgress: (progress) =>
+          onProgress: (progress) => {
+            armSlow();
             setNotice(
               `Assigning on this phone… ${progress.changed} pins saved. Keep this screen open. Your boundary is kept.`
-            ),
+            );
+          },
         }
       );
-      setNotice(outcome.message);
+      if (context && shouldRememberRep("accepted")) {
+        setRecents(pushRecent(storage(), context.actorId, String(body.userId || ""), recipients));
+      }
       setDialog(null);
+      setReassigning(false);
       if (body.action === "transfer" && repFilter) setRepFilter(String(body.userId));
+      const savedId = outcome.id;
+      const savedName = String(body.name || selectedArea?.name || "Area");
       cancel();
-      setSelected(outcome.id);
+      setCollapsed(true);
+      setSelected(savedId);
+      let fresh = data;
       try {
-        await reload();
+        fresh = await liveRequest();
+        setData(fresh);
       } catch {
         setError(
           "Saved successfully, but the list could not refresh. Tap Refresh to see the saved territory."
         );
       }
+      const area = fresh.territories.find((item) => item.id === savedId);
+      if (context) {
+        publishToast(
+          body.action === "create" ? "create" : "transfer",
+          context,
+          {
+            id: savedId,
+            name: area?.name || savedName,
+            changed: outcome.changed,
+            version: area?.version || String(body.version || ""),
+            finishing: !!area?.assignment && area.assignment.done === false,
+            operationId: requestId,
+          },
+          fresh.capabilities || data.capabilities,
+        );
+      }
       return;
     }
-    const result = await request<{ id: string; changed: number; skipped?: number }>({
+    const result = await liveRequest<{ id: string; changed: number; skipped?: number }>({
       ...body,
       requestId,
     });
-    // A save may succeed even if the following refresh fails. Report that
-    // accurately and retain the operation id for an idempotent retry.
-    setNotice(
-      body.action === "archive"
-        ? "Territory deleted. Pin history and assignments are kept."
-        : body.action === "rename"
-        ? "Territory renamed."
-        : `${result.changed} pins assigned. ${
-            result.skipped || 0
-          } worked or changed pins stayed with their current rep.`
-    );
+    const archivedId = String(body.id || result.id || "");
+    const archivedName = selectedArea?.name || "Area";
+    const archivedVersion = String(body.version || "");
     setDialog(null);
     cancel();
+    setCollapsed(true);
     setSelected(body.action === "archive" ? "" : result.id);
+    let fresh = data;
     try {
-      await reload();
+      fresh = await liveRequest();
+      setData(fresh);
     } catch {
       setError(
         "Saved successfully, but the list could not refresh. Tap Refresh to see the saved territory."
       );
     }
+    if (body.action === "archive" && context) {
+      publishToast("delete", { ...context, previousOwnerId: context.previousOwnerId || selectedArea?.userId || "" }, {
+        id: archivedId,
+        name: archivedName,
+        changed: 0,
+        version: archivedVersion,
+        finishing: false,
+        operationId: requestId,
+      }, fresh.capabilities || data.capabilities);
+      return;
+    }
+    setNotice(body.action === "rename" ? "Territory renamed." : "Saved.");
+  }
+  async function performUndo(source?: UndoToastModel) {
+    const current = source ?? toast;
+    if (!current || !current.canUndo || current.undoing || current.finishing || lock.current) return;
+    const undoRequestId = current.undoRequestId;
+    const remaining = Math.max(0, current.expiresAt - Date.now());
+    setToast({ ...current, undoing: true, error: "", refreshOnly: false });
+    await run(async () => {
+      let frozen = current.pendingUndoBody;
+      if (!frozen) {
+        let version = current.undo.version;
+        try {
+          const probeBody = await liveRequest(undefined, { version: current.undo.id });
+          const probe = versionProbe(probeBody, current.undo.id);
+          if (probe.version) version = probe.version;
+          if (current.kind === "transfer" && probe.assignmentDone === false) {
+            setToast((item) => item && item.undoRequestId === undoRequestId
+              ? { ...item, undoing: false, finishing: true, expiresAt: Date.now() + remaining }
+              : item);
+            return;
+          }
+        } catch {
+          // The version captured when the action succeeded is the fallback.
+        }
+        frozen = freezeBody(buildUndoBody(current, version), null);
+      }
+      const body = parseFrozenBody(frozen!);
+      setToast((item) => item && item.undoRequestId === undoRequestId ? { ...item, pendingUndoBody: frozen } : item);
+      try {
+        const result = await postUntilDone(
+          (payload) => liveRequest(payload),
+          body,
+          current.kind,
+        );
+        if (current.kind === "create") {
+          dropRecent(storage(), current.undo.actorId, current.undo.targetId);
+          setRecents(readRecents(storage(), current.undo.actorId));
+        }
+        setToast(null);
+        if (current.kind === "transfer") setNotice(MOVED_BACK_LABEL(result.changed));
+        try { await reload(); } catch {
+          setError("Undone, but the list could not refresh. Tap Refresh.");
+        }
+      } catch (error) {
+        const failure = classifyUndoError(error);
+        if (failure.removeUndo) {
+          setToast(null);
+          setError(failure.message);
+          return;
+        }
+        setToast((item) => item && item.undoRequestId === undoRequestId ? {
+          ...item,
+          undoing: false,
+          error: failure.message,
+          refreshOnly: failure.refreshOnly,
+          pendingUndoBody: frozen,
+          expiresAt: Date.now() + Math.max(remaining, 1000),
+        } : item);
+      }
+    });
+  }
+  async function startOver() {
+    const id = pending.current?.requestId;
+    if (!id) {
+      setLocked(false);
+      setFailedSave(false);
+      return;
+    }
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    try {
+      let found = false;
+      try {
+        const body = await request(undefined, { version: id });
+        const probe = versionProbe(body, id);
+        if (startOverDecision(probe) === "select-saved") {
+          found = true;
+          setNotice("It was saved");
+          setSelected(id);
+          setMode("list");
+          setBoundaryComplete(false);
+          setCollapsed(true);
+          setLocked(false);
+          setFailedSave(false);
+          setError("");
+          try { setData(await request()); } catch { /* The saved area stays selected. */ }
+        }
+      } catch {
+        found = false;
+      }
+      if (!found) {
+        pending.current = null;
+        setLocked(false);
+        setFailedSave(false);
+        setError("");
+      }
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
   }
   async function removeAll() {
-    await run(async () => {
+    await userRun(async () => {
       const targets = data.territories.filter((t) => t.userId === repFilter);
-      try { await deleteUserTerritories(repFilter, targets, request, deleteOperations.current, (id, removed) => {
+      try { await deleteUserTerritories(repFilter, targets, (body) => liveRequest(body), deleteOperations.current, (id, removed) => {
         setData((d) => ({
           ...d,
           territories: d.territories.filter((t) => t.id !== id),
@@ -315,12 +640,118 @@ export default function TerritoryWorkspace({
   }
   function openEdit(kind: "rename" | "transfer" | "archive") {
     setError("");
-    setEditValue(
-      kind === "rename" ? selectedArea?.name || "" : selectedArea?.userId || ""
-    );
+    if (kind === "transfer") {
+      setEditValue(initialTransferRep());
+      setReassigning(true);
+      setDialog(null);
+      pending.current = null;
+      return;
+    }
+    setEditValue(kind === "rename" ? selectedArea?.name || "" : selectedArea?.userId || "");
     setDialog(kind);
     pending.current = null;
   }
+  function onRecentRep(userId: string) {
+    if (locked || busy || offline) return;
+    const count = data.territories.length;
+    const person = recipients.find((member) => member.id === userId);
+    const nextName = nameTouched ? name : autoAreaName(person?.name || "Rep", count);
+    setRep(userId);
+    if (!nameTouched) setName(nextName);
+    if (recentChipCommitsAssign()) void assignTo(userId, nextName);
+  }
+  function onPickedRep(userId: string) {
+    if (locked || !userId) return;
+    setRep(userId);
+    if (!nameTouched) {
+      const person = recipients.find((member) => member.id === userId);
+      setName(autoAreaName(person?.name || "Rep", data.territories.length));
+    }
+  }
+  useEffect(() => {
+    setRecents(readRecents(storage(), data.actor.id));
+  }, [data.actor.id]);
+  useEffect(() => {
+    const sync = () => {
+      const on = isDeviceOnline();
+      setOffline(!on);
+      if (on && offlineRetry.current && !autoRetried.current) {
+        const retry = offlineRetry.current;
+        offlineRetry.current = null;
+        autoRetried.current = true;
+        void retry();
+      }
+    };
+    window.addEventListener("online", sync);
+    window.addEventListener("offline", sync);
+    window.addEventListener("raydar-network-change", sync);
+    sync();
+    return () => {
+      window.removeEventListener("online", sync);
+      window.removeEventListener("offline", sync);
+      window.removeEventListener("raydar-network-change", sync);
+    };
+  }, []);
+  useEffect(() => {
+    const node = document.querySelector(".rt-shell .rt-sheet");
+    if (!(node instanceof HTMLElement)) return;
+    const measure = () => {
+      const compact = window.matchMedia("(max-width: 900px)").matches;
+      setBottomInset(compact ? Math.round(node.getBoundingClientRect().height) : 0);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [collapsed, mode, boundaryComplete, reassigning]);
+  useEffect(() => {
+    if (!toast || toast.undoing || toast.error) return;
+    const left = toast.expiresAt - Date.now();
+    if (left <= 0) {
+      setToast(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setToast((current) => current && current.undoRequestId === toast.undoRequestId && !current.undoing && !current.error ? null : current);
+    }, left);
+    return () => clearTimeout(timer);
+  }, [toast]);
+  useEffect(() => {
+    if (!toast?.finishing) return;
+    let stopped = false;
+    const started = Date.now();
+    const id = toast.undo.id;
+    const token = toast.undoRequestId;
+    const tick = async () => {
+      if (stopped || Date.now() - started > UNDO_FINISH_WAIT_MS) return;
+      try {
+        const body = await request(undefined, { version: id });
+        const probe = versionProbe(body, id);
+        if (probe.assignmentDone !== false) {
+          setToast((current) => current && current.undoRequestId === token ? { ...current, finishing: false } : current);
+          return;
+        }
+      } catch { /* Keep the button on Finishing until the window ends. */ }
+      if (!stopped) window.setTimeout(() => { void tick(); }, 5000);
+    };
+    const timer = window.setTimeout(() => { void tick(); }, 5000);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [toast?.finishing, toast?.undoRequestId, toast?.undo.id, request]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "z") return;
+      const target = event.target;
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
+      if (!toast?.canUndo || toast.undoing || toast.finishing || toast.error) return;
+      event.preventDefault();
+      void performUndo(toast);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [toast]);
   return (
     <div className="rt-shell">
       <header className="rt-header">
@@ -362,6 +793,9 @@ export default function TerritoryWorkspace({
             candidates={review?.candidates || NO_CANDIDATES}
             onPoint={addPoint}
             onEdit={finishBoundary}
+            bottomInset={bottomInset}
+            overlapId={overlapId}
+            mapMessage={mapError}
             onSelect={(id) => {
               if (mode === "list") {
                 setSelected(id);
@@ -434,6 +868,7 @@ export default function TerritoryWorkspace({
         <TerritorySheet
           collapsed={collapsed}
           onCollapse={setCollapsed}
+          className={mode === "draw" && boundaryComplete ? "rt-sheet-assign" : ""}
           title={
             mode === "list"
               ? "Team territories"
@@ -444,7 +879,7 @@ export default function TerritoryWorkspace({
               : "Territory details"
           }
         >
-          {error && (
+          {error && !(mode === "draw" && boundaryComplete) && (
             <div className="rt-alert" role="alert">
               {error}
             </div>
@@ -560,12 +995,68 @@ export default function TerritoryWorkspace({
                       disabled={busy || !!selectedArea.assignment && !selectedArea.assignment.done}
                     >
                       <ArrowRight size={15} />
-                      Transfer
+                      Reassign
                     </button>
-                    <button onClick={() => openEdit("archive")} disabled={busy}>
+                    <button
+                      onClick={() => {
+                        if (!selectedArea) return;
+                        if (deleteNeedsConfirm(data.capabilities?.restore)) {
+                          openEdit("archive");
+                          return;
+                        }
+                        const context = capturedContext(selectedArea.userId, selectedArea.userId);
+                        void userRun(() => mutate(
+                          { action: "archive", id: selectedArea.id, version: selectedArea.version },
+                          context,
+                        ));
+                      }}
+                      disabled={busy}
+                    >
                       Delete territory
                     </button>
                   </div>
+                  {reassigning && (
+                    <div className="rt-reassign">
+                      <p>Choose who gets this area. Nothing is selected until you tap a rep.</p>
+                      <RepStrip
+                        recents={visibleRecentChips}
+                        filterChip={filterChip}
+                        selectedId=""
+                        disabled={busy || offline}
+                        onSelect={(id) => {
+                          if (!selectedArea || id === selectedArea.userId || locked) return;
+                          const context = capturedContext(id, selectedArea.userId);
+                          void userRun(() => mutate({
+                            action: "transfer",
+                            id: selectedArea.id,
+                            version: selectedArea.version,
+                            userId: id,
+                          }, context));
+                        }}
+                        onBrowse={() => setTransferPicker((value) => value + 1)}
+                      />
+                      <div className="rt-picker-proxy">
+                        <PersonPicker
+                          label="New rep"
+                          value=""
+                          options={repOptions}
+                          recent={visibleRecentIds}
+                          signalOpen={transferPicker}
+                          disabled={busy || locked}
+                          onChange={(id) => {
+                            if (!selectedArea || !id || id === selectedArea.userId) return;
+                            const context = capturedContext(id, selectedArea.userId);
+                            void userRun(() => mutate({
+                              action: "transfer",
+                              id: selectedArea.id,
+                              version: selectedArea.version,
+                              userId: id,
+                            }, context));
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
               <div className="rt-list">
@@ -611,7 +1102,7 @@ export default function TerritoryWorkspace({
                     <p>
                       {data.territories.length
                         ? "Try a different name or rep."
-                        : "Tap New area, mark the corners, and review available pins before assigning."}
+                        : "No areas yet. Tap New area and draw around a neighborhood to give a rep their turf."}
                     </p>
                   </div>
                 )}
@@ -673,43 +1164,84 @@ export default function TerritoryWorkspace({
                     <p>
                       {boundaryComplete
                         ? `${points.length} corners · Boundary ready`
-                        : "Draw your boundary on the full map, then name it and choose a rep."}
+                        : "Draw your boundary on the full map, then choose a rep."}
                     </p>
                     <button
                       onClick={() =>
                         boundaryComplete ? redraw() : setCollapsed(true)
                       }
-                      disabled={busy}
+                      disabled={busy || locked}
                     >
                       {boundaryComplete ? "Redraw boundary" : "Open full map"}
                     </button>
                   </div>
-                  <div className="rt-form">
-                    <label>
-                      Territory name
-                      <input
-                        maxLength={60}
-                        placeholder="e.g. Maple Street East"
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        disabled={busy}
+                  {boundaryComplete ? (
+                    <>
+                      <RepStrip
+                        recents={visibleRecentChips}
+                        filterChip={filterChip}
+                        selectedId={rep}
+                        disabled={busy || locked || offline}
+                        onSelect={onRecentRep}
+                        onBrowse={() => setPickerSignal((value) => value + 1)}
                       />
-                    </label>
-                    <label>
-                      Assign to
-                      <PersonPicker
-                        label="Assign to"
-                        value={rep}
-                        options={repOptions}
-                        onChange={(id) => {
-                          setRep(id);
-                          setReview(null);
-                        }}
-                        disabled={busy}
-                      />
-                    </label>
-                  </div>
-                  {!boundaryComplete && (
+                      <div className="rt-picker-proxy">
+                        <PersonPicker
+                          label="Assign to"
+                          value={rep}
+                          options={repOptions}
+                          recent={visibleRecentIds}
+                          signalOpen={pickerSignal}
+                          onChange={onPickedRep}
+                          disabled={busy || locked}
+                        />
+                      </div>
+                      <div className="rt-form">
+                        <label>
+                          Territory name
+                          <input
+                            maxLength={60}
+                            placeholder={areaLabel(data.territories.length)}
+                            value={name}
+                            onChange={(event) => {
+                              setNameTouched(true);
+                              setName(event.target.value);
+                            }}
+                            disabled={busy || locked}
+                          />
+                        </label>
+                      </div>
+                      {offline ? <p className="rt-alert" role="status">{territoryFailure("offline").message}</p> : null}
+                      {error ? <div className="rt-alert" role="alert">{error}</div> : null}
+                      {slow && busy ? (
+                        <div className="rt-still">
+                          <p>{STILL_SAVING_MESSAGE}</p>
+                          <button type="button" className="rt-secondary" onClick={() => abortRef.current?.abort()}>
+                            Cancel
+                          </button>
+                        </div>
+                      ) : null}
+                      <div className="rt-assign-bar">
+                        <button
+                          className="rt-primary rt-assign"
+                          onClick={() => { void assignTo(rep, nameTouched ? name : undefined); }}
+                          disabled={!boundaryComplete || points.length < 3 || !rep || busy || offline}
+                        >
+                          {assignButtonLabel({
+                            repName: recipients.find((member) => member.id === rep)?.name || "",
+                            busy,
+                            failed: failedSave && !busy,
+                          })}
+                          {busy ? null : <ArrowRight size={18} />}
+                        </button>
+                        {locked ? (
+                          <button type="button" className="rt-secondary" onClick={() => { void startOver(); }}>
+                            Start over
+                          </button>
+                        ) : null}
+                      </div>
+                    </>
+                  ) : (
                     <p className="rt-help">
                       {drawingTool === "rectangle"
                         ? "Tap two opposite corners to make a rectangle with four corners. Drag the map to move or pinch to zoom."
@@ -718,22 +1250,6 @@ export default function TerritoryWorkspace({
                         : "Tap at least 3 corners around your area. Drag to move or pinch to zoom."}
                     </p>
                   )}
-                  <div className="rt-actions">
-                    <button
-                      className="rt-primary"
-                      onClick={inspect}
-                      disabled={
-                        !boundaryComplete ||
-                        points.length < 3 ||
-                        !rep ||
-                        !name.trim() ||
-                        busy
-                      }
-                    >
-                      {busy ? "Saving…" : "Save territory"}
-                      <ArrowRight size={18} />
-                    </button>
-                  </div>
                 </>
               ) : (
                 <>
@@ -807,7 +1323,7 @@ export default function TerritoryWorkspace({
         >
           <div className="rt-dialog">
             <h3>
-              Delete {mapAreas.length} territories for {filterUser.name}?
+              {deleteAllTitle(mapAreas.length, filterUser.name)}
             </h3>
             <p>
               Removes this user’s territory boundaries. Door-knocking history,
@@ -825,7 +1341,7 @@ export default function TerritoryWorkspace({
                 Cancel
               </button>
               <button
-                className="rt-primary"
+                className="rt-danger"
                 disabled={busy || !mapAreas.length}
                 onClick={removeAll}
               >
@@ -835,15 +1351,9 @@ export default function TerritoryWorkspace({
           </div>
         </MobileDialog>
       )}
-      {dialog && selectedArea && (
+      {dialog && dialog !== "transfer" && selectedArea && (
         <MobileDialog
-          title={
-            dialog === "rename"
-              ? "Rename territory"
-              : dialog === "transfer"
-              ? "Transfer this area"
-              : "Delete this territory"
-          }
+          title={dialog === "rename" ? "Rename territory" : "Delete this territory"}
           onClose={() => {
             if (!busy) setDialog(null);
           }}
@@ -860,29 +1370,10 @@ export default function TerritoryWorkspace({
                   disabled={busy}
                 />
               </label>
-            ) : dialog === "transfer" ? (
-              <>
-                <label>
-                  New rep
-                  <PersonPicker
-                    label="New rep"
-                    value={editValue}
-                    options={repOptions}
-                    onChange={setEditValue}
-                    disabled={busy}
-                  />
-                </label>
-                <p>
-                  Move this boundary and its still-unworked assigned pins.
-                  Claimed pins, appointments, notes, and worked leads stay with
-                  their current rep.
-                </p>
-              </>
             ) : (
               <p>
                 Only the boundary is removed. No leads are deleted or
-                unassigned. Existing appointments and follow-ups stay with their
-                reps.
+                unassigned. {selectedArea.userName} keeps the pin history.
               </p>
             )}
             {error && (
@@ -895,40 +1386,45 @@ export default function TerritoryWorkspace({
                 Cancel
               </button>
               <button
-                className="rt-primary"
-                disabled={
-                  busy ||
-                  !editValue.trim() ||
-                  (dialog === "transfer" &&
-                    (editValue === selectedArea.userId))
-                }
-                onClick={() =>
-                  run(() =>
-                    mutate({
-                      action: dialog,
-                      id: selectedArea.id,
-                      version: selectedArea.version,
-                      ...(dialog === "rename"
-                        ? { name: editValue.trim() }
-                        : dialog === "transfer"
-                        ? { userId: editValue }
-                        : {}),
-                    })
-                  )
-                }
+                className={dialog === "archive" ? "rt-danger" : "rt-primary"}
+                disabled={busy || (dialog === "rename" && !editValue.trim())}
+                onClick={() => {
+                  if (dialog === "archive") {
+                    const context = capturedContext(selectedArea.userId, selectedArea.userId);
+                    void userRun(() => mutate(
+                      { action: "archive", id: selectedArea.id, version: selectedArea.version },
+                      context,
+                    ));
+                    return;
+                  }
+                  void userRun(() => mutate({
+                    action: "rename",
+                    id: selectedArea.id,
+                    version: selectedArea.version,
+                    name: editValue.trim(),
+                  }));
+                }}
               >
-                {busy
-                  ? "Saving…"
-                  : dialog === "rename"
-                  ? "Save name"
-                  : dialog === "transfer"
-                  ? "Transfer area"
-                  : "Delete territory"}
+                {busy ? "Saving…" : dialog === "rename" ? "Save name" : "Delete territory"}
               </button>
             </div>
           </div>
         </MobileDialog>
       )}
+      {toast ? (
+        <UndoToast
+          label={toast.label}
+          error={toast.error}
+          canUndo={toast.canUndo}
+          finishing={toast.finishing}
+          undoing={toast.undoing}
+          refreshOnly={toast.refreshOnly}
+          onUndo={() => { void performUndo(toast); }}
+          onRetry={() => { void performUndo(toast); }}
+          onRefresh={() => { void userRun(reload); }}
+          onDismiss={() => setToast(null)}
+        />
+      ) : null}
     </div>
   );
 }

@@ -4,8 +4,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { auth } from "@/app/utils/firebase";
 import { apiFetch } from "@/app/utils/apiFetch";
+import { isDeviceOnline } from "@/app/utils/connectivity";
 import { MOBILE_BUILD_LABEL } from "../_lib/startupDiagnostics";
-import TerritoryWorkspace, { type TerritoryData } from "./TerritoryWorkspace";
+import TerritoryWorkspace, { type TerritoryData, type TerritoryRequestOptions } from "./TerritoryWorkspace";
 import { MobileLoading } from "../_components/MobileShell";
 import {
   loadTerritories,
@@ -14,20 +15,41 @@ import {
   type TerritoryHttpResult,
   type TerritoryLoadResult,
 } from "./loadTerritories";
+import {
+  assertOnlineForSave,
+  raceTerritorySend,
+  readTerritoryToken,
+} from "./territoryTransport";
 
 async function request<T = TerritoryData>(
-  body?: Record<string, unknown>
+  body?: Record<string, unknown>,
+  options?: TerritoryRequestOptions,
 ): Promise<T> {
-  const token = await auth?.currentUser?.getIdToken();
-  if (!token) throw new Error("Sign in again to manage territories.");
-  const response = await apiFetch(body ? "/api/territory-management" : "/api/territory-management?summary=1", {
-    method: body ? "POST" : "GET",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...(body ? { "Content-Type": "application/json" } : {}),
-    },
-    ...(body ? { body: JSON.stringify(body) } : {}),
-  });
+  const version = options?.version;
+  const posting = !!body && !version;
+  if (posting) assertOnlineForSave(isDeviceOnline);
+  const token = await readTerritoryToken(() =>
+    auth?.currentUser ? auth.currentUser.getIdToken() : Promise.resolve(undefined),
+  );
+  const path = version
+    ? `/api/territory-management?version=${encodeURIComponent(version)}`
+    : posting
+      ? "/api/territory-management"
+      : TERRITORY_SUMMARY_PATH;
+  const payload = posting ? JSON.stringify(body) : undefined;
+  const response = await raceTerritorySend(
+    (signal) =>
+      apiFetch(path, {
+        method: posting ? "POST" : "GET",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(payload ? { "Content-Type": "application/json" } : {}),
+        },
+        ...(payload ? { body: payload } : {}),
+        signal,
+      }),
+    { signal: options?.signal, ambiguous: posting },
+  );
   if (response.status === 404 && !response.headers.get("content-type")?.includes("application/json"))
     throw new Error(
       "Territory management is not enabled on your company server yet. Your administrator needs to finish the server update."
@@ -37,8 +59,13 @@ async function request<T = TerritoryData>(
     .catch(() => ({
       error: "The territory service is unavailable. Please try again.",
     }));
-  if (!response.ok)
-    throw Object.assign(new Error(result.error || `Territories could not be loaded (HTTP ${response.status}).`), {status:response.status});
+  if (!response.ok) {
+    const message = typeof result.error === "string" && result.error
+      ? result.error
+      : `Territories could not be loaded (HTTP ${response.status}).`;
+    const code = typeof result.code === "string" ? result.code : undefined;
+    throw Object.assign(new Error(message), { status: response.status, ...(code ? { code } : {}) });
+  }
   return result;
 }
 
