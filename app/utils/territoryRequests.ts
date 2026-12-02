@@ -1,6 +1,6 @@
 // Shared by the rules tests, the admin API and the apps. Pure: no Firebase imports.
 import type { TerritoryPoint } from '@/app/types/territory';
-import { validateTerritoryPolygon } from './territoryManager';
+import { validateNewTerritoryPolygon } from './territoryManager';
 
 export const TERRITORY_REQUESTS = 'territoryRequests';
 export const MAX_REQUEST_NAME = 60;
@@ -24,7 +24,7 @@ export function requesterStatus(status: unknown): RequesterStatus {
 
 /** The territory rules plus a size cap. Throws a message the rep can read. */
 export function validateRequestPolygon(value: unknown): TerritoryPoint[] {
-  const polygon = validateTerritoryPolygon(value);
+  const polygon = validateNewTerritoryPolygon(value);
   const lats = polygon.map((p) => p.lat);
   const lngs = polygon.map((p) => p.lng);
   const latSpan = Math.max(...lats) - Math.min(...lats);

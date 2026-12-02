@@ -76,8 +76,8 @@ describe('point-in-polygon: server insideTerritory vs web findLeadTerritory', ()
     // the lead is in the north-west half (other rep), ~45 m from the shared diagonal.
     const other = [P(40.0, -83.0), P(40.01, -82.99), P(40.01, -83.0)];
     const lead = { id: 'L1', lat: 40.0054, lng: -82.9952, status: 'appointment', assignedTo: 'otherRep' } as unknown as Lead;
-    assert.equal(server(lead.lat, lead.lng, TRI), false, 'server: lead is outside viewer territory');
-    assert.equal(server(lead.lat, lead.lng, other), true, 'server: lead is inside the other rep territory');
+    assert.equal(server(lead.lat!, lead.lng!, TRI), false, 'server: lead is outside viewer territory');
+    assert.equal(server(lead.lat!, lead.lng!, other), true, 'server: lead is inside the other rep territory');
     const shown = selectHistoricalTerritoryPins([lead], 'viewer', [territory('T', 'viewer', TRI_CLOSED)]);
     assert.deepEqual(shown.map((l) => l.id), [], 'viewer is shown a pin from outside their territory');
   });

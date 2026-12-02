@@ -1,7 +1,7 @@
 import type { TerritoryPoint } from '@/app/types/territory';
 import { FieldPath, type Firestore, type DocumentSnapshot, type Query } from 'firebase-admin/firestore';
 import { createHash } from 'node:crypto';
-import { assignableTerritoryLead, inManagerTeam, insideTerritory, mayManageTerritories, mayReceiveTerritory, polygonsOverlap, territoryBounds, validateTerritoryPolygon, type TerritoryMember } from '../territoryManager';
+import { assignableTerritoryLead, inManagerTeam, insideTerritory, mayManageTerritories, mayReceiveTerritory, polygonsOverlap, territoryBounds, validateNewTerritoryPolygon, validateTerritoryPolygon, type TerritoryMember } from '../territoryManager';
 import { assignmentStamp } from '../territoryAssigneeHistory';
 // Work limits are per request, never per territory. No unbounded leadIds array.
 export const TERRITORY_PAGE_SIZE = 200;
@@ -22,6 +22,23 @@ type Operation = {
     done: boolean;
 };
 function fail(message: string, status = 400): never { throw Object.assign(new Error(message), { status }); }
+/** New boundaries get the strict rules (3-80 corners, no repeats, no crossings). */
+function strictPolygon(value: unknown): TerritoryPoint[] {
+    try {
+        return validateNewTerritoryPolygon(value);
+    }
+    catch (e) {
+        return fail((e as Error).message);
+    }
+}
+/** A boundary that is already saved only needs to be readable. Live web-drawn areas have hundreds of
+ * freehand samples, repeated points and a closing point, and must still transfer. */
+export function storedPolygon(value: unknown): TerritoryPoint[] {
+    const ok = Array.isArray(value) && value.length >= 3 && value.length <= 5000 && value.every((p: any) => p && Number.isFinite(p.lat) && Number.isFinite(p.lng) && Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180);
+    if (!ok)
+        fail('This territory boundary is damaged. Ask an admin to redraw it.', 409);
+    return (value as TerritoryPoint[]).map((p) => ({ lat: p.lat, lng: p.lng }));
+}
 export const validTerritoryId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && Buffer.byteLength(v, 'utf8') <= 1500 && !v.includes('/') && v !== '.' && v !== '..';
 const revision = (d: DocumentSnapshot) => d.updateTime ? `${d.updateTime.seconds}:${d.updateTime.nanoseconds}` : '';
 function person(d: DocumentSnapshot): TerritoryMember { const v = d.data() || {}; return { ...v, id: d.id, name: v.name || 'Unnamed rep', color: /^#[0-9a-f]{6}$/i.test(v.color) ? v.color : '#587E98' }; }
@@ -35,6 +52,15 @@ function scan(db: Firestore, polygon: TerritoryPoint[], after: Cursor | null): Q
         query = query.startAfter(after.lat, after.id);
     return query;
 }
+/** Pages after the first re-read a boundary that was strictly validated when created; tolerate legacy shape. */
+function strictOrStored(value: unknown): TerritoryPoint[] {
+    try {
+        return validateTerritoryPolygon(value);
+    }
+    catch {
+        return storedPolygon(value);
+    }
+}
 function nextCursor(docs: DocumentSnapshot[]): Cursor | null { const last = docs.at(-1); return last ? { lat: last.data()!.lat, id: last.id } : null; }
 function progress(id: string, op: Operation) { return { success: true, id, operationId: op.id, changed: op.changed, skipped: op.skipped, scanned: op.scanned, done: op.done }; }
 /** Paged preview and resumable assignment. Every batch rechecks role, team,
@@ -42,7 +68,7 @@ function progress(id: string, op: Operation) { return { success: true, id, opera
 export async function territoryV2(db: Firestore, actor: TerritoryMember, body: Record<string, any>) {
     const action = body.action;
     if (action === 'preview-v2') {
-        const polygon = validateTerritoryPolygon(body.polygon);
+        const polygon = strictPolygon(body.polygon);
         if (!validTerritoryId(body.userId))
             fail('Choose a rep.');
         const target = person(await db.collection('users').doc(body.userId).get());
@@ -86,7 +112,7 @@ export async function territoryV2(db: Firestore, actor: TerritoryMember, body: R
                 if (!inManagerTeam(freshActor, owner))
                     fail('This territory belongs to another team.', 403);
             }
-            const polygon = validateTerritoryPolygon(body.kind === 'create' ? body.polygon : data?.polygon);
+            const polygon = body.kind === 'create' ? strictPolygon(body.polygon) : storedPolygon(data?.polygon);
             const name = body.kind === 'create' ? String(body.name || '').trim() : data?.name;
             if (body.kind === 'create' && (!name || name.length > 60))
                 fail('Use a territory name of 1–60 characters.');
@@ -115,7 +141,7 @@ export async function territoryV2(db: Firestore, actor: TerritoryMember, body: R
         fail('This territory belongs to another team.', 403);
     if (op.done)
         return progress(id, op);
-    const polygon = validateTerritoryPolygon(starting!.polygon);
+    const polygon = op.kind === 'create' ? strictOrStored(starting!.polygon) : storedPolygon(starting!.polygon);
     const page = await scan(db, polygon, op.cursor).get();
     return db.runTransaction(async (tx) => {
         const freshActor = person(await tx.get(db.collection('users').doc(actor.id)));
@@ -131,13 +157,15 @@ export async function territoryV2(db: Firestore, actor: TerritoryMember, body: R
         if (current.done || JSON.stringify(current.cursor) !== JSON.stringify(op.cursor))
             return progress(id, current);
         const docs = page.docs.length ? await tx.getAll(...page.docs.map(d => d.ref)) : [];
-        const legacyIds = new Set<string>(Array.isArray(data!.leadIds) ? data!.leadIds : []);
         let changed = 0, skipped = 0;
         for (const doc of docs) {
             const lead = doc.data();
             if (!lead || !insideTerritory(lead.lat, lead.lng, polygon))
                 continue;
-            const belongs = current.kind === 'create' || (lead.assignedTo === current.fromId && (lead.territoryId === id || legacyIds.has(doc.id)));
+            // A transfer moves every still-unworked pin the old rep holds inside the boundary, whether or not it carries
+            // this territory's id: web bulk assign, CSV upload and pin drops never stamped one. assignableTerritoryLead
+            // below still excludes claimed, worked, Go Back, customer and manually assigned pins.
+            const belongs = current.kind === 'create' || lead.assignedTo === current.fromId;
             if (!belongs || !assignableTerritoryLead(lead, target.id, current.kind === 'transfer' ? current.fromId : undefined)) {
                 skipped++;
                 continue;

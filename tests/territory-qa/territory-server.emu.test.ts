@@ -223,10 +223,13 @@ describe('territory-management server (emulator)', { concurrency: 1 }, () => {
     const t = await fresh(); await t.users(STAFF);
     const ring = Array.from({ length: 200 }, (_, i) => ({ lat: 40 + 0.003 * Math.sin((2 * Math.PI * i) / 200), lng: -83 + 0.003 * Math.cos((2 * Math.PI * i) / 200) }));
     ring.push(ring[0]);
-    await t.db.collection('territories').doc('webT').set({ userId: 'repA', userName: 'repA', userColor: '#123456', polygon: ring, leadIds: [], createdAt: new Date().toISOString(), createdBy: 'admin' });
-    const area = (await t.call('admin', undefined, true)).json.territories.find((x: any) => x.id === 'webT');
-    const v2 = await t.call('admin', { action: 'begin-assignment', kind: 'transfer', requestId: randomUUID(), id: 'webT', version: area.version, userId: 'repA2' });
-    const v1 = await t.call('admin', { action: 'transfer', requestId: randomUUID(), id: 'webT', version: area.version, userId: 'repA2' });
+    // Two live-style territories: a transfer rewrites the document (its version changes, and a V2 transfer stays
+    // unfinished until it is continued), so the V2 and V1 paths each get their own web-drawn area.
+    for (const id of ['webT', 'webT1']) await t.db.collection('territories').doc(id).set({ userId: 'repA', userName: 'repA', userColor: '#123456', polygon: id === 'webT' ? ring : ring.map((p) => ({ lat: p.lat + 0.1, lng: p.lng })), leadIds: [], createdAt: new Date().toISOString(), createdBy: 'admin' });
+    const areas = (await t.call('admin', undefined, true)).json.territories;
+    const versionOf = (id: string) => areas.find((x: any) => x.id === id).version;
+    const v2 = await t.call('admin', { action: 'begin-assignment', kind: 'transfer', requestId: randomUUID(), id: 'webT', version: versionOf('webT'), userId: 'repA2' });
+    const v1 = await t.call('admin', { action: 'transfer', requestId: randomUUID(), id: 'webT1', version: versionOf('webT1'), userId: 'repA2' });
     assert.deepEqual([v2.status, v1.status], [200, 200], `V2: ${v2.json.error} | V1: ${v1.json.error}`);
   });
 
