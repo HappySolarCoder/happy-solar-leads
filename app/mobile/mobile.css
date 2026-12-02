@@ -1949,3 +1949,31 @@ html[data-native] .raydar-mobile .rt-shell { height: var(--app-height); padding-
 .rm-business-card-tool strong,.rm-business-card-tool small { display:block; }
 .rm-business-card-tool small { margin-top:4px; font-size:12px; color:#617788; }
 .rm-knocking-map .leaflet-container { -webkit-touch-callout:none; }
+
+/* Territory requests: reuse the territory shell; 48px targets for the actions that matter. */
+.raydar-mobile .rt-header h1 { display:flex; align-items:center; gap:8px; }
+.raydar-mobile .rt-count-badge, .rm-request-badge { display:inline-grid; place-items:center; min-width:24px; height:24px; padding:0 7px; border-radius:12px; background:#B4534A; color:#fff; font-size:13px; font-weight:750; line-height:1; }
+.raydar-mobile .rt-field { display:grid; gap:6px; margin:12px 0; font-size:12px; font-weight:650; color:#617382; }
+.raydar-mobile .rt-request-list { list-style:none; margin:0; padding:0; display:grid; gap:10px; }
+.raydar-mobile .rt-request-card { border:1px solid #dce5e9; border-radius:14px; background:#fff; overflow:hidden; }
+.raydar-mobile .rt-request-card.is-selected { border-color:#476E88; box-shadow:0 0 0 2px #476e8822; }
+.raydar-mobile .rt-shell .rt-request-card > button { width:100%; min-height:52px; border:0; border-radius:0; justify-content:space-between; text-align:left; padding:12px 14px; }
+.raydar-mobile .rt-request-name { font-size:15px; font-weight:700; flex:1; }
+.raydar-mobile .rt-request-by { font-size:12px; color:#617382; }
+.raydar-mobile .rt-status { font-size:12px; font-weight:700; padding:4px 9px; border-radius:10px; }
+.raydar-mobile .rt-status-pending { background:#FFF3D6; color:#7A5712; }
+.raydar-mobile .rt-status-approved { background:#E1F2E8; color:#2D6B47; }
+.raydar-mobile .rt-status-denied { background:#F8E3E0; color:#8F3A32; }
+.raydar-mobile .rt-request-reason, .raydar-mobile .rt-request-warning, .raydar-mobile .rt-request-clear { margin:0; padding:0 14px 12px; font-size:13px; line-height:1.5; color:#304b5e; }
+.raydar-mobile .rt-request-warning { color:#8F3A32; }
+.raydar-mobile .rt-request-clear { color:#2D6B47; }
+.raydar-mobile .rt-request-detail { padding-bottom:12px; }
+.raydar-mobile .rt-request-detail .rt-field { padding:0 14px; }
+.raydar-mobile .rt-request-actions { display:flex; gap:10px; padding:0 14px; }
+.raydar-mobile .rt-shell .rt-request-actions button, .raydar-mobile .rt-shell .rt-request-send { flex:1; min-height:52px; font-size:15px; border-radius:14px; }
+.raydar-mobile .rt-shell .rt-request-send { width:100%; margin-top:6px; }
+.raydar-mobile .rt-shell .rt-danger { background:#B4534A; border-color:#B4534A; color:#fff; }
+.raydar-mobile .rt-request-error { margin:0 0 12px; padding:10px 12px; border-radius:10px; background:#F8E3E0; color:#8F3A32; font-size:13px; line-height:1.5; }
+.raydar-mobile .rt-request-notice { margin:0 0 12px; padding:10px 12px; border-radius:10px; background:#E1F2E8; color:#2D6B47; font-size:13px; line-height:1.5; }
+/* Review screen: keep the request's area visible above the open sheet instead of centered beneath it. */
+@media(max-width:900px) { .raydar-mobile .rt-body.rt-split:not(.rt-details-collapsed) .rt-map-section { height:44%; } }
