@@ -1,4 +1,5 @@
 import { after, before, describe, it } from 'node:test';
+import { buildRequestFields } from '../app/utils/territoryRequests.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import firebase from 'firebase/compat/app';
@@ -47,6 +48,14 @@ describe('territoryRequests rules: create', () => {
     await assertSucceeds(as('closer').collection('territoryRequests').doc(ID(2)).set(mine('closer')));
     await assertSucceeds(as('manager').collection('territoryRequests').doc(ID(3)).set(mine('manager')));
     await assertSucceeds(as('admin').collection('territoryRequests').doc(ID(4)).set(mine('admin')));
+  });
+
+  it('accepts the exact document the apps build with buildRequestFields (with and without a note)', async () => {
+    const poly = square();
+    const plain = buildRequestFields({ requesterUid: 'setter', requesterName: 'Setter', name: ' Maple ', polygon: poly });
+    const noted = buildRequestFields({ requesterUid: 'setter', requesterName: 'Setter', name: 'Oak', note: 'near school', polygon: poly });
+    await assertSucceeds(as('setter').collection('territoryRequests').doc(ID(70)).set({ ...plain, createdAt: ts() }));
+    await assertSucceeds(as('setter').collection('territoryRequests').doc(ID(71)).set({ ...noted, createdAt: ts() }));
   });
 
   it('accepts an optional short note and rejects a long one', async () => {
@@ -102,8 +111,8 @@ describe('territoryRequests rules: create', () => {
   });
 
   it('refuses unapproved, anonymous and test accounts', async () => {
-    await assertFails(as('pending').collection('territoryRequests').doc(ID(70)).set(mine('pending')));
-    await assertFails(as('setter', 'anonymous').collection('territoryRequests').doc(ID(71)).set(mine('setter')));
+    await assertFails(as('pending').collection('territoryRequests').doc(ID(72)).set(mine('pending')));
+    await assertFails(as('setter', 'anonymous').collection('territoryRequests').doc(ID(73)).set(mine('setter')));
     await assertFails(as('demo').collection('territoryRequests').doc(ID(72)).set(mine('demo')));
     await assertFails(env.unauthenticatedContext().firestore().collection('territoryRequests').doc(ID(73)).set(mine('setter')));
   });
