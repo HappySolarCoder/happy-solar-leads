@@ -74,9 +74,46 @@ function douglasPeucker(points: TerritoryPoint[], tolerance: number): TerritoryP
   return [...douglasPeucker(points.slice(0, index + 1), tolerance).slice(0, -1), ...douglasPeucker(points.slice(index), tolerance)];
 }
 
+/** Tell the user when smoothing moved the boundary by at least this far (meters). A house lot is ~20 m wide, so below
+ * this a pin near the edge rarely changes sides; at or above it the saved shape is visibly not what they traced. */
+export const BOUNDARY_MOVED_NOTICE_METERS = 25;
+
+const M_PER_DEG_LAT = 111320;
+/** Largest distance (meters) from any traced point to the saved outline (edges, not just corners). */
+export function maxBoundaryDeviationMeters(traced: TerritoryPoint[], saved: TerritoryPoint[]): number {
+  if (saved.length < 3) return 0;
+  const lat0 = saved.reduce((a, p) => a + p.lat, 0) / saved.length;
+  const kx = M_PER_DEG_LAT * Math.cos((lat0 * Math.PI) / 180);
+  const xy = (p: TerritoryPoint) => ({ x: p.lng * kx, y: p.lat * M_PER_DEG_LAT });
+  const S = saved.map(xy);
+  let worst = 0;
+  for (const t of traced) {
+    const P = xy(t);
+    let best = Infinity;
+    for (let i = 0; i < S.length; i++) {
+      const A = S[i], B = S[(i + 1) % S.length];
+      const dx = B.x - A.x, dy = B.y - A.y;
+      const len2 = dx * dx + dy * dy;
+      const u = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((P.x - A.x) * dx + (P.y - A.y) * dy) / len2));
+      best = Math.min(best, Math.hypot(P.x - (A.x + u * dx), P.y - (A.y + u * dy)));
+    }
+    worst = Math.max(worst, best);
+  }
+  return worst;
+}
+
+export type BoundaryResult = { boundary: TerritoryPoint[]; tracedCorners: number; savedCorners: number; movedMeters: number; notice: string | null };
+
+export function boundaryMovedNotice(movedMeters: number, tracedCorners: number, savedCorners: number): string | null {
+  if (savedCorners >= tracedCorners || movedMeters < BOUNDARY_MOVED_NOTICE_METERS) return null;
+  const m = Math.round(movedMeters / 5) * 5;
+  return `We smoothed your outline to fit (${tracedCorners} points down to ${savedCorners}). The saved edge is up to ${m} m (${Math.round(m * 3.28)} ft) from what you drew, so pins near the edge may have landed on the other side. Undo and redraw with fewer, straighter sides if that matters.`;
+}
+
 /** A freehand web trace has hundreds of samples. The server accepts at most 80 corners for a new boundary, so repeated
- * samples and the closing point are dropped and the ring is simplified until it fits, then validated like the server. */
-export function boundaryForSave(raw: [number, number][] | TerritoryPoint[]): TerritoryPoint[] {
+ * samples and the closing point are dropped and the ring is simplified until it fits, then validated like the server.
+ * `boundaryForSaveDetailed` also reports how far smoothing moved the edge so the screen can say so. */
+export function boundaryForSaveDetailed(raw: [number, number][] | TerritoryPoint[]): BoundaryResult {
   let ring: TerritoryPoint[] = raw.map((p) => (Array.isArray(p) ? { lat: p[0], lng: p[1] } : { lat: p.lat, lng: p.lng }));
   ring = ring.filter((p, i) => i === 0 || p.lat !== ring[i - 1].lat || p.lng !== ring[i - 1].lng);
   if (ring.length > 1 && ring[0].lat === ring.at(-1)!.lat && ring[0].lng === ring.at(-1)!.lng) ring.pop();
@@ -87,7 +124,9 @@ export function boundaryForSave(raw: [number, number][] | TerritoryPoint[]): Ter
     const simple = tolerance === 0 ? ring : douglasPeucker(closed, tolerance).slice(0, -1);
     if (simple.length <= 80) {
       try {
-        return validateNewTerritoryPolygon(simple);
+        const boundary = validateNewTerritoryPolygon(simple);
+        const movedMeters = tolerance === 0 ? 0 : maxBoundaryDeviationMeters(ring, boundary);
+        return { boundary, tracedCorners: ring.length, savedCorners: boundary.length, movedMeters, notice: boundaryMovedNotice(movedMeters, ring.length, boundary.length) };
       } catch (e) {
         lastError = e;
         if (simple.length <= 80 && tolerance === 0 && ring.length <= 80) break;
@@ -96,6 +135,10 @@ export function boundaryForSave(raw: [number, number][] | TerritoryPoint[]): Ter
     tolerance = tolerance === 0 ? 2e-6 : tolerance * 1.8;
   }
   throw new TerritoryApiError((lastError as Error)?.message || 'Draw a simpler boundary.', 400, 'validation');
+}
+
+export function boundaryForSave(raw: [number, number][] | TerritoryPoint[]): TerritoryPoint[] {
+  return boundaryForSaveDetailed(raw).boundary;
 }
 
 export type CreateProgress = { changed: number; done: boolean };
