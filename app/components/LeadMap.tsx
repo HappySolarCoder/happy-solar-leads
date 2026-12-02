@@ -51,6 +51,8 @@ interface LeadMapProps {
   viewMode?: 'map' | 'assignments' | 'territory'; // Show territories in assignments/territory view
   territories?: any[]; // Territory polygons to display
   onTerritoryDelete?: (territoryId: string) => void; // Callback when territory deleted
+  onTerritoryTransfer?: (territoryId: string) => void; // Callback when a manager taps Transfer in the area popup
+  pendingOutline?: { lat: number; lng: number }[] | null; // The outline just drawn, kept on screen while the assign sheet is open
   onLeadAdded?: () => void; // Callback when a new lead is added via map pin drop
   searchLocation?: { lat: number; lng: number } | null; // For address search marker
   heatCells?: { lat: number; lng: number; intensity: number; count: number }[]; // Optional heat overlay
@@ -82,6 +84,8 @@ export default function LeadMap({
   viewMode = 'map',
   territories = [],
   onTerritoryDelete,
+  onTerritoryTransfer,
+  pendingOutline,
   onLeadAdded,
   searchLocation,
   heatCells = [],
@@ -93,6 +97,9 @@ export default function LeadMap({
   const fieldOwnership = useFieldOwnership();
   const mapRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
+  // Latest popup callbacks, read at click time, so a new callback identity never rebuilds the territory layers (which would close the popup).
+  const territoryActionRef = useRef({ onTerritoryDelete, onTerritoryTransfer });
+  territoryActionRef.current = { onTerritoryDelete, onTerritoryTransfer };
   const markersLayerRef = useRef<L.MarkerClusterGroup | null>(null);
   const routeLineRef = useRef<L.Polyline | null>(null);
   const drawControlRef = useRef<any>(null);
@@ -1058,22 +1065,15 @@ export default function LeadMap({
             <h3 style="margin:0 0 8px 0;font-size:16px;font-weight:600;color:${areaColor};">${territory.userName}</h3>
             <p style="margin:0 0 4px 0;font-size:14px;color:#4b5563;">${territory.leadIds.length} leads assigned</p>
             <p style="margin:0 0 12px 0;font-size:12px;color:#6b7280;">Created: ${new Date(territory.createdAt).toLocaleDateString()}</p>
-            <button 
+            <button
+              id="transfer-territory-${territory.id}"
+              style="display:block;width:100%;min-height:44px;margin-bottom:8px;padding:8px 16px;background:#2D3748;color:white;border:none;border-radius:8px;font-size:15px;font-weight:600;cursor:pointer;"
+            >
+              Transfer to another rep
+            </button>
+            <button
               id="delete-territory-${territory.id}"
-              style="
-                width:100%;
-                padding:8px 16px;
-                background:#EF4444;
-                color:white;
-                border:none;
-                border-radius:6px;
-                font-size:14px;
-                font-weight:600;
-                cursor:pointer;
-                transition:background 0.2s;
-              "
-              onmouseover="this.style.background='#DC2626'"
-              onmouseout="this.style.background='#EF4444'"
+              style="display:block;width:100%;min-height:44px;padding:8px 16px;background:#EF4444;color:white;border:none;border-radius:8px;font-size:15px;font-weight:600;cursor:pointer;"
             >
               Delete Territory
             </button>
@@ -1085,12 +1085,18 @@ export default function LeadMap({
         // Add delete button handler when popup opens
         polygon.on('popupopen', () => {
           const deleteBtn = document.getElementById(`delete-territory-${territory.id}`);
-          if (deleteBtn && onTerritoryDelete) {
+          if (deleteBtn) {
+            // No confirm(): the delete leaves a 10 s Undo toast, which is faster and safer than a modal.
             deleteBtn.addEventListener('click', () => {
-              if (confirm(`Delete territory for ${territory.userName}?\n\nThis will unassign all ${territory.leadIds.length} leads but preserve their history.`)) {
-                onTerritoryDelete(territory.id);
-                map.closePopup();
-              }
+              territoryActionRef.current.onTerritoryDelete?.(territory.id);
+              map.closePopup();
+            });
+          }
+          const transferBtn = document.getElementById(`transfer-territory-${territory.id}`);
+          if (transferBtn) {
+            transferBtn.addEventListener('click', () => {
+              territoryActionRef.current.onTerritoryTransfer?.(territory.id);
+              map.closePopup();
             });
           }
         });
@@ -1124,6 +1130,19 @@ export default function LeadMap({
       }
     };
   }, [territories, users, viewMode, showTeamAreas, isClient]);
+
+  // The outline just drawn stays visible (dashed) while the assign sheet is open, so the rep choice is about a shape on screen.
+  const outlineLayerRef = useRef<L.Polygon | null>(null);
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map || !isClient) return;
+    outlineLayerRef.current?.remove();
+    outlineLayerRef.current = null;
+    if (pendingOutline && pendingOutline.length >= 3) {
+      outlineLayerRef.current = L.polygon(pendingOutline.map(p => [p.lat, p.lng] as [number, number]), { color: '#8b5cf6', fillColor: '#8b5cf6', fillOpacity: 0.25, weight: 3, dashArray: '8 6', interactive: false }).addTo(map);
+    }
+    return () => { outlineLayerRef.current?.remove(); outlineLayerRef.current = null; };
+  }, [pendingOutline, isClient]);
 
   // Named FMA location pins — only while the field toggle is on
   const teamMembersLayerRef = useRef<L.LayerGroup | null>(null);

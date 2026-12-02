@@ -12,7 +12,9 @@ import { Lead, User, canSeeAllLeads } from '@/app/types';
 import { ensureUserColors } from '@/app/utils/userColors';
 import { buildAssignableUsersFromPageData, loadUsersWithRosterRetry } from '@/app/utils/assignableUsersFallback';
 import { auth } from '@/app/utils/firebase';
-import { archiveTerritoryViaApi, boundaryForSave, createTerritoryViaApi, loadManagedTerritories, TerritoryApiError, type TerritoryApiDeps } from '@/app/utils/territoryApi';
+import { boundaryForSaveDetailed, loadManagedTerritories, territoryErrorMessage, type TerritoryApiDeps } from '@/app/utils/territoryApi';
+import { TerritoryActionLayer } from '@/app/components/territory/TerritoryActionLayer';
+import { useTerritoryActions, type ManagedTerritory } from '@/app/components/territory/useTerritoryActions';
 import { Territory } from '@/app/types/territory';
 import {
   DEFAULT_LEAD_MANAGEMENT_CENTER,
@@ -41,7 +43,7 @@ const LeadMap = dynamic(() => import('@/app/components/LeadMap'), {
 });
 
 const territoryApi: TerritoryApiDeps = { token: async () => auth?.currentUser?.getIdToken() };
-const territoryErrorText = (e: unknown, fallback: string) => (e instanceof TerritoryApiError || e instanceof Error ? e.message : fallback);
+const territoryErrorText = (e: unknown, fallback: string) => territoryErrorMessage(e, fallback);
 
 export default function LeadManagementPage() {
   const router = useRouter();
@@ -53,14 +55,12 @@ export default function LeadManagementPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isDeleting, setIsDeleting] = useState(false);
   const [progress, setProgress] = useState({ current: 0, total: 0 });
-  const [mode, setMode] = useState<'assign' | 'unclaim'>('unclaim');
-  const [assignToUser, setAssignToUser] = useState<string>('');
+  const [mode, setMode] = useState<'assign' | 'unclaim'>('assign');
   const [drawingMode, setDrawingMode] = useState(false);
   const [viewMode, setViewMode] = useState<'map' | 'assignments'>('map');
-  const [territories, setTerritories] = useState<Territory[]>([]);
+  const [territories, setTerritories] = useState<ManagedTerritory[]>([]);
   const [territoryError, setTerritoryError] = useState<string | null>(null);
   const [territoryNotice, setTerritoryNotice] = useState<string | null>(null);
-  const pendingCreate = useRef<{ key: string; requestId: string } | null>(null);
   const [operationType, setOperationType] = useState<'assigning' | 'unclaiming' | 'deleting'>('unclaiming');
   const [loadError, setLoadError] = useState<string | null>(null);
   const [usersLoadError, setUsersLoadError] = useState<string | null>(null);
@@ -185,42 +185,23 @@ export default function LeadManagementPage() {
   };
 
   const handleTerritoryDrawn = async (leadIds: string[], polygon: [number, number][]) => {
-    setSelectedLeads(new Set(leadIds));
     setDrawingMode(false);
 
-    // Assign mode: one server call path (the same as the phone app) validates the boundary, checks overlap, scopes to
-    // the manager's team and only moves pins that are still unworked. The browser writes nothing itself.
-    if (mode === 'assign' && assignToUser && polygon.length >= 3) {
-      const user = activeAssignableUsers.find(u => u.id === assignToUser);
-      if (!user) {
-        setTerritoryError('Choose a rep to assign this territory to.');
-        return;
-      }
-      setOperationType('assigning');
-      setIsDeleting(true);
-      setTerritoryError(null);
+    // Assign mode: one sheet (pick a rep, Save). The server call path is the same as the phone app: it validates the
+    // boundary, checks overlap, scopes to the manager's team and only moves pins that are still unworked.
+    if (mode === 'assign') {
+      setSelectedLeads(new Set());
+      if (polygon.length < 3) return;
       try {
-        const boundary = boundaryForSave(polygon);
-        const retry = pendingCreate.current?.key === JSON.stringify([user.id, boundary]) ? pendingCreate.current : null;
-        const attempt = retry || { key: JSON.stringify([user.id, boundary]), requestId: crypto.randomUUID() };
-        pendingCreate.current = attempt;
-        const result = await createTerritoryViaApi(
-          territoryApi,
-          { requestId: attempt.requestId, userId: user.id, name: `${user.name}’s area`, polygon: boundary },
-          (p) => setProgress({ current: p.changed, total: Math.max(p.changed, leadIds.length) }),
-        );
-        pendingCreate.current = null;
-        await handleUpdate();
-        setTerritoryNotice(`Territory created. ${result.changed} pin${result.changed === 1 ? '' : 's'} assigned to ${user.name}${result.skipped ? `; ${result.skipped} skipped (already worked or claimed)` : ''}.`);
+        const detailed = boundaryForSaveDetailed(polygon);
+        setTerritoryError(null);
+        actions.startAssign(detailed.boundary, detailed.notice, leadIds.length);
       } catch (error) {
-        console.error('Failed to save territory:', error);
-        setTerritoryError(`${territoryErrorText(error, 'The territory could not be saved.')} Your boundary was not changed; draw it again or retry.`);
-        await handleUpdate();
-      } finally {
-        setIsDeleting(false);
-        setProgress({ current: 0, total: 0 });
+        setTerritoryError(territoryErrorText(error, 'That outline is not valid.') + ' Draw it again.');
       }
+      return;
     }
+    setSelectedLeads(new Set(leadIds));
   };
 
   // If getAllUsers stayed empty, keep Assign To / Filter names from data
@@ -242,6 +223,12 @@ export default function LeadManagementPage() {
     return !ux.deleted && ux.isActive !== false;
   });
 
+  const territoryRoster = activeAssignableUsers.map(u => ({ id: u.id, name: u.name }));
+  const refreshTerritories = useCallback(async () => {
+    setTerritories(await loadManagedTerritories(territoryApi));
+  }, []);
+  const actions = useTerritoryActions({ api: territoryApi, roster: territoryRoster, territories, reload: handleUpdate, refreshTerritories });
+
   // Filter leads by selected user
   const filteredLeads = userFilter === 'all' 
     ? leads 
@@ -255,31 +242,6 @@ export default function LeadManagementPage() {
 
   const deselectAll = () => {
     setSelectedLeads(new Set());
-  };
-
-  const handleTerritoryDelete = async (territoryId: string) => {
-    const territory = territories.find(t => t.id === territoryId);
-    if (!territory) return;
-    if (!territory.version) {
-      setTerritoryError('This territory is out of date. Reload the page and try again.');
-      return;
-    }
-    setOperationType('deleting');
-    setIsDeleting(true);
-    setTerritoryError(null);
-    try {
-      // Archiving removes the boundary. Pins keep their rep and all history; use Transfer or Unclaim to move them.
-      await archiveTerritoryViaApi(territoryApi, { id: territoryId, version: territory.version });
-      await handleUpdate();
-      setTerritoryNotice('Territory deleted. Pins and their history stay with their reps.');
-    } catch (error) {
-      console.error('Failed to delete territory:', error);
-      setTerritoryError(`${territoryErrorText(error, 'The territory could not be deleted.')} Nothing was changed.`);
-      await handleUpdate();
-    } finally {
-      setIsDeleting(false);
-      setProgress({ current: 0, total: 0 });
-    }
   };
 
   const handleBulkUnclaim = async () => {
@@ -362,84 +324,6 @@ export default function LeadManagementPage() {
       }
     } catch (error) {
       console.error('Error unclaiming leads:', error);
-      alert('Operation failed. Please try again.');
-    } finally {
-      setIsDeleting(false);
-      setDrawingMode(false);
-      setProgress({ current: 0, total: 0 });
-    }
-  };
-
-  const handleBulkAssign = async () => {
-    if (selectedLeads.size === 0 || !assignToUser) return;
-    
-    const targetUser = activeAssignableUsers.find(u => u.id === assignToUser);
-    if (!targetUser) return;
-
-    const confirmed = confirm(
-      `Assign ${selectedLeads.size} lead(s) to ${targetUser.name}?`
-    );
-    
-    if (!confirmed) return;
-
-    setIsDeleting(true);
-    const leadIds = Array.from(selectedLeads);
-    setProgress({ current: 0, total: leadIds.length });
-
-    try {
-      const batchSize = 30;
-      let processed = 0;
-      let failed = 0;
-
-      for (let i = 0; i < leadIds.length; i += batchSize) {
-        const batch = leadIds.slice(i, i + batchSize);
-        
-        const results = await Promise.allSettled(
-          batch.map(async (leadId) => {
-            try {
-              const lead = leads.find(l => l.id === leadId);
-              if (!lead) throw new Error('Lead not found');
-              
-              const updatedLead: Lead = withManualAssignment({
-                ...lead,
-                assignedTo: assignToUser,
-                assignedAt: new Date(),
-                status: 'assigned',
-              });
-              
-              await saveLeadAsync(updatedLead);
-              return true;
-            } catch (err) {
-              console.error(`Failed to assign lead ${leadId}:`, err);
-              return false;
-            }
-          })
-        );
-
-        results.forEach(result => {
-          if (result.status === 'fulfilled' && result.value) {
-            processed++;
-          } else {
-            failed++;
-          }
-        });
-
-        setProgress({ current: processed + failed, total: leadIds.length });
-
-        if (i + batchSize < leadIds.length) {
-          await new Promise(resolve => setTimeout(resolve, 200));
-        }
-      }
-
-      await handleUpdate();
-      
-      if (failed > 0) {
-        alert(`Assigned ${processed} lead(s). ${failed} failed - please try those again.`);
-      } else {
-        alert(`Successfully assigned all ${processed} lead(s) to ${targetUser.name}!`);
-      }
-    } catch (error) {
-      console.error('Error assigning leads:', error);
       alert('Operation failed. Please try again.');
     } finally {
       setIsDeleting(false);
@@ -597,28 +481,6 @@ export default function LeadManagementPage() {
               ))}
           </select>
 
-          {/* Assign To lists sourceUsers as soon as Assign Territory is clicked.
-              Same names as Filter — no need to open Filter first. */}
-          {mode === 'assign' && (
-            <div className="mt-2">
-              <label className="block text-sm font-medium text-[#2D3748] mb-2">
-                Assign To
-              </label>
-              <select
-                value={assignToUser}
-                onChange={(e) => setAssignToUser(e.target.value)}
-                className="w-full px-4 py-2 border border-[#E2E8F0] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FF5F5A] focus:border-transparent"
-              >
-                <option value="">Select User...</option>
-                {activeAssignableUsers.map(user => (
-                  <option key={user.id} value={user.id}>
-                    {user.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
           {/* Drawing Instructions */}
           {drawingMode && (
             <div className="mt-2 p-3 bg-blue-50 border border-blue-200 rounded-lg">
@@ -626,13 +488,13 @@ export default function LeadManagementPage() {
                 🖊️ Draw a polygon on the map to select leads
               </p>
               <p className="text-xs text-blue-600 mt-1">
-                Click to add points, double-click to finish
+                Press and drag around the area, then lift your finger
               </p>
             </div>
           )}
 
           {/* Selected Leads Count & Action Button */}
-          {selectedLeads.size > 0 && (
+          {mode === 'unclaim' && selectedLeads.size > 0 && (
             <div className="mt-2 space-y-2">
               <div className="flex items-center justify-between p-2 bg-[#F7FAFC] rounded-lg">
                 <span className="text-sm font-medium text-[#2D3748]">
@@ -647,25 +509,16 @@ export default function LeadManagementPage() {
               </div>
 
               <button
-                onClick={mode === 'assign' ? handleBulkAssign : handleBulkUnclaim}
-                disabled={isDeleting || (mode === 'assign' && !assignToUser)}
+                onClick={handleBulkUnclaim}
+                disabled={isDeleting}
                 className={`w-full px-4 py-2.5 rounded-lg text-sm font-medium transition-colors flex items-center justify-center gap-2 ${
-                  isDeleting || (mode === 'assign' && !assignToUser)
+                  isDeleting
                     ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
                     : 'bg-[#FF5F5A] text-white hover:bg-[#E54E49]'
                 }`}
               >
-                {mode === 'assign' ? (
-                  <>
-                    <Users className="w-4 h-4" />
-                    Assign {selectedLeads.size} Lead{selectedLeads.size !== 1 ? 's' : ''}
-                  </>
-                ) : (
-                  <>
-                    <Trash2 className="w-4 h-4" />
-                    Unclaim {selectedLeads.size} Lead{selectedLeads.size !== 1 ? 's' : ''}
-                  </>
-                )}
+                <Trash2 className="w-4 h-4" />
+                Unclaim {selectedLeads.size} Lead{selectedLeads.size !== 1 ? 's' : ''}
               </button>
             </div>
           )}
@@ -725,10 +578,14 @@ export default function LeadManagementPage() {
           onTerritoryDrawn={handleTerritoryDrawn}
           viewMode={viewMode}
           territories={territories}
-          onTerritoryDelete={handleTerritoryDelete}
+          onTerritoryDelete={actions.deleteTerritory}
+          onTerritoryTransfer={actions.startTransfer}
+          pendingOutline={actions.flow?.kind === 'assign' ? actions.flow.boundary : null}
           onLeadAdded={handleUpdate}
         />
       </div>
+
+      <TerritoryActionLayer actions={actions} roster={territoryRoster} />
 
       {/* Progress Modal */}
       {isDeleting && progress.total > 0 && (
