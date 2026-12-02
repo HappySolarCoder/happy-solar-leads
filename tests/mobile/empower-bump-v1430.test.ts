@@ -120,7 +120,8 @@ test("the post-bump call button reuses the existing tel: number and does not inv
   assert.doesNotMatch(button, /Browser\.open\(/);
 
   const modal = read("app/components/LeadEditorModal.tsx");
-  assert.match(modal, /tel:\$\{schedulingManagerTelDigits/);
+  assert.match(modal, /schedulingManagerTelHref\(schedulingManagerPhone\)/);
+  assert.match(modal, /href=\{schedulingManagerTel\}/);
   assert.match(modal, /Native tel: keeps the iOS user gesture/);
   assert.doesNotMatch(modal, /from ['"]@capacitor\/app['"]|App\.openUrl\(/);
 
