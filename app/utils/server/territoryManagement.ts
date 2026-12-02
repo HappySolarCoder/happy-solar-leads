@@ -15,9 +15,13 @@ import {
   mayReceiveTerritory,
   polygonsOverlap,
   territoryBounds,
+  validateNewTerritoryPolygon,
   validateTerritoryPolygon,
   type TerritoryMember,
 } from "@/app/utils/territoryManager";
+
+/** Pages (200 pins each) one legacy V1 transfer call may run before it reports resumeRequired. */
+const TRANSFER_PAGES_PER_REQUEST = 20;
 
 export function createTerritoryHandlers(dependencies: {
   adminAuth: typeof adminAuth;
@@ -85,7 +89,7 @@ export function createTerritoryHandlers(dependencies: {
       polygon: d.polygon || [],
       leadIds: summary ? [] : d.leadIds || [],
       leadCount: d.leadCount ?? (Array.isArray(d.leadIds) ? d.leadIds.length : 0),
-      assignment: d.assignment ? {id:d.assignment.id, done:d.assignment.done, changed:d.assignment.changed, scanned:d.assignment.scanned, targetId:d.assignment.targetId} : null,
+      assignment: d.assignment ? {id:d.assignment.id, done:d.assignment.done, changed:d.assignment.changed, scanned:d.assignment.scanned, targetId:d.assignment.targetId, blocked:d.assignment.blocked || null} : null,
       version: version(doc),
     };
   }
@@ -159,6 +163,14 @@ export function createTerritoryHandlers(dependencies: {
         }
         return NextResponse.json({...result,background:true,queued:!queueError,queueError},{headers:{'Cache-Control':'no-store'}});
       }
+      if (action === "transfer") {
+        // V1 transfer only walked the stored leadIds, which paged territories do not keep, so it handed over the
+        // boundary and moved nothing. Run the paged transfer instead, to completion, for older apps and scripts.
+        let progress = (await territoryV2(db, actor, { action: "begin-assignment", kind: "transfer", requestId: body.requestId, id: body.id, version: body.version, userId: body.userId })) as { done: boolean; changed: number; skipped: number; operationId: string };
+        for (let page = 0; page < TRANSFER_PAGES_PER_REQUEST && !progress.done; page++)
+          progress = (await territoryV2(db, actor, { action: "continue-assignment", id: body.id, operationId: body.requestId })) as typeof progress;
+        return NextResponse.json({ success: true, id: body.id, changed: progress.changed, skipped: progress.skipped, done: progress.done, ...(progress.done ? {} : { resumeRequired: true, operationId: progress.operationId }) }, { headers: { "Cache-Control": "no-store" } });
+      }
       if (["preview-v2", "begin-assignment", "continue-assignment"].includes(action)) {
         return NextResponse.json(await territoryV2(db, actor, body), {headers:{"Cache-Control":"no-store"}});
       }
@@ -167,7 +179,6 @@ export function createTerritoryHandlers(dependencies: {
           "preview",
           "create",
           "rename",
-          "transfer",
           "archive",
           "archive-many",
         ].includes(action)
@@ -176,7 +187,7 @@ export function createTerritoryHandlers(dependencies: {
       if (action === "preview") {
         let polygon;
         try {
-          polygon = validateTerritoryPolygon(body.polygon);
+          polygon = validateNewTerritoryPolygon(body.polygon);
         } catch (e) {
           return fail((e as Error).message);
         }
@@ -416,9 +427,7 @@ export function createTerritoryHandlers(dependencies: {
         }
         let polygon;
         try {
-          polygon = validateTerritoryPolygon(
-            action === "create" ? body.polygon : data?.polygon
-          );
+          polygon = action === "create" ? validateNewTerritoryPolygon(body.polygon) : validateTerritoryPolygon(data?.polygon);
         } catch (e) {
           return fail((e as Error).message);
         }
