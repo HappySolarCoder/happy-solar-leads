@@ -107,6 +107,8 @@ export interface Lead {
   // Auto-assignment fields
   assignedTo?: string;        // Setter ID auto-assigned to
   assignedAt?: Date;          // When auto-assigned
+  territoryId?: string;       // Territory that last assigned this pin (server-written; web reassignment clears or restamps it)
+  territoryAssignedBy?: string;
   autoAssigned?: boolean;     // Was this lead auto-assigned?
   lastAssignedTo?: string;    // Previous assignee (for stale reassignment)
   // Objection tracking

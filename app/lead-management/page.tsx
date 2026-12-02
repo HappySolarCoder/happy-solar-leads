@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { withManualAssignment } from '@/app/utils/leadOwnership';
 import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { ArrowLeft, Trash2, Users, MapPin, Pencil } from 'lucide-react';
@@ -316,14 +317,14 @@ export default function LeadManagementPage() {
               const wasNeverKnocked = lead.status === 'assigned' || lead.status === 'unclaimed';
               const newStatus = wasNeverKnocked ? 'unclaimed' : lead.status;
               
-              const updatedLead: Lead = {
+              const updatedLead: Lead = withManualAssignment({
                 ...lead,
                 claimedBy: undefined,
                 claimedAt: undefined,
                 assignedTo: undefined,
                 assignedAt: undefined,
                 status: newStatus,
-              };
+              });
               
               await saveLeadAsync(updatedLead);
               return true;
@@ -399,12 +400,12 @@ export default function LeadManagementPage() {
               const lead = leads.find(l => l.id === leadId);
               if (!lead) throw new Error('Lead not found');
               
-              const updatedLead: Lead = {
+              const updatedLead: Lead = withManualAssignment({
                 ...lead,
                 assignedTo: assignToUser,
                 assignedAt: new Date(),
                 status: 'assigned',
-              };
+              });
               
               await saveLeadAsync(updatedLead);
               return true;

@@ -1381,6 +1381,7 @@ export default function LeadMap({
                 assignedTo: territory.userId,
                 assignedAt: new Date(),
                 status: 'assigned',
+                territoryId: territory.id,
               });
               console.log('[LeadMap] Auto-assigned lead to territory user:', territory.userId);
             }
