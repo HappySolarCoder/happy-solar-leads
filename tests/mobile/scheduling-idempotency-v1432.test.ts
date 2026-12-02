@@ -113,7 +113,37 @@ test("the sheet mints the key at tap time, before the first await, and reuses it
 test("intents survive closing and reopening the sheet for the same pin", async () => {
   const { sendIntentsFor } = await import("../../app/utils/schedulingSendIntent");
   const p = payload();
-  const k = sendIntentsFor("lead-x").begin(p);
-  assert.equal(sendIntentsFor("lead-x").begin(p), k);
-  assert.notEqual(sendIntentsFor("lead-y").begin(p), k);
+  const k = sendIntentsFor("u1", "lead-x").begin(p);
+  assert.equal(sendIntentsFor("u1", "lead-x").begin(p), k);
+  assert.notEqual(sendIntentsFor("u1", "lead-y").begin(p), k);
+  assert.notEqual(sendIntentsFor("u2", "lead-x").begin(p), k, "a different account does not share the key");
+});
+
+test("a restart after an ambiguous send reuses the persisted key for that account and lead", async () => {
+  const { createSendIntents, resetSendIntents, sendIntentsFor, SEND_INTENT_TTL_MS } = await import("../../app/utils/schedulingSendIntent");
+  const data = new Map<string, string>();
+  const store = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v), removeItem: (k: string) => void data.delete(k) };
+  const p = payload();
+  let n = 0;
+  const mint = () => `key-${++n}`;
+  const clock = { now: Date.now() };
+  const first = createSendIntents(mint, { store, uid: "u1", leadId: "lead-x", now: () => clock.now });
+  const k = first.begin(p);
+  assert.equal(k, "key-1");
+  // App kill: memory is gone, storage is not. sendIntentsFor hydrates from the same store.
+  resetSendIntents();
+  const afterRestart = sendIntentsFor("u1", "lead-x", store);
+  assert.equal(afterRestart.begin(p), "key-1", "the restart reused the stored key");
+  assert.equal(n, 1, "no new key was minted");
+  // A confirmed send drops the stored key, so the next send is new.
+  afterRestart.complete();
+  resetSendIntents();
+  const next = createSendIntents(mint, { store, uid: "u1", leadId: "lead-x", now: () => clock.now });
+  assert.equal(next.begin(p), "key-2");
+  // Past the 1 h claim TTL, a restart mints a new key.
+  const stale = createSendIntents(mint, { store, uid: "u1", leadId: "lead-y", now: () => clock.now });
+  assert.equal(stale.begin(p), "key-3");
+  clock.now += SEND_INTENT_TTL_MS;
+  const expired = createSendIntents(mint, { store, uid: "u1", leadId: "lead-y", now: () => clock.now });
+  assert.equal(expired.begin(p), "key-4");
 });

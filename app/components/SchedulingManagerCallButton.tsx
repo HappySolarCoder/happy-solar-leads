@@ -13,6 +13,20 @@ import {
  * A plain href keeps the iOS/Android user gesture; do not await before navigation.
  * There is no fallback number: an empty or undialable setting hides the button and shows a note.
  */
+/** If the settings read hangs, show the not-set note rather than a blank gap. */
+export const SETTINGS_READ_TIMEOUT_MS = 8_000;
+
+/** Resolves to fallback when `promise` takes longer than `timeoutMs` or rejects. */
+export function fallbackOnTimeout<T>(promise: Promise<T>, fallback: T, timeoutMs = SETTINGS_READ_TIMEOUT_MS): Promise<T> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), timeoutMs);
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      () => { clearTimeout(timer); resolve(fallback); },
+    );
+  });
+}
+
 export default function SchedulingManagerCallButton({
   className,
   onDialed,
@@ -25,14 +39,10 @@ export default function SchedulingManagerCallButton({
 
   useEffect(() => {
     let cancelled = false;
-    void getAdminSettingsAsync()
-      .then((settings) => {
-        if (!cancelled) setPhone(settings?.schedulingManagerPhone?.trim() || '');
-      })
-      .catch(() => {
-        // Denied or offline: no number is known, so the button stays hidden.
-        if (!cancelled) setPhone('');
-      });
+    // Denied, offline, or hung: no number is known, so the note is shown instead of a blank gap.
+    void fallbackOnTimeout(getAdminSettingsAsync(), null).then((settings) => {
+      if (!cancelled) setPhone(settings?.schedulingManagerPhone?.trim() || '');
+    });
     return () => {
       cancelled = true;
     };

@@ -75,7 +75,7 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
   const [cooldownUntil, setCooldownUntil] = useState(0);
   const [now, setNow] = useState(0);
   const sendingRef = useRef(false);
-  const sendIntents = useRef(sendIntentsFor(lead.id));
+  const sendIntents = useRef(sendIntentsFor(signedInRep?.id || auth?.currentUser?.uid || '', lead.id));
   // Cached before the call tap. Reading this during the click must not await.
   // null while loading; '' when unset or denied. No fallback number: unset hides the Call button.
   const [schedulingManagerPhone, setSchedulingManagerPhone] = useState<string | null>(null);
@@ -169,7 +169,7 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
   };
 
   const handleSave = async () => {
-    if (mobileMode && pendingFieldWork) { alert('Sync or review this pin’s pending changes in Field tools before editing contact details. You can still send the scheduling information.'); return; }
+    if (mobileMode && pendingFieldWork) { alert('Sync or review this pin’s pending changes in Field tools before editing contact details or sending to the Scheduling Manager.'); return; }
     if (whitespaceNotesChange(lead.notes || '', formData.notes)) {
       setNotesNotice(NOTES_BLANK_MESSAGE);
       setIsSaving(true);
@@ -225,6 +225,8 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
         return;
       }
       // Minted at tap time, before any await (user lookup, save, token). Same key for every retry of this send.
+      // Keyed by the signed-in account and this pin so a restart after an ambiguous send still reuses it.
+      sendIntents.current = sendIntentsFor(signedInRep?.id || auth?.currentUser?.uid || '', lead.id);
       const idempotencyKey = sendIntents.current.begin(built.payload);
 
       let user = signedInRep || currentUser;
