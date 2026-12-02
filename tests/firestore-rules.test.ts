@@ -367,7 +367,9 @@ async function seed(env: RulesTestEnvironment): Promise<void> {
     await db.collection('homeowners').doc('h1').set({ geohash: 'dr5regw3p' });
     await db.collection('homeowners').doc('h2').set({ geohash: 'dr5regw3q' });
     await db.collection('dispositions').doc('not-home').set({ label: 'Not Home' });
-    await db.collection('adminSettings').doc('global').set({
+    // The webhook is server-only (serverSettings, deny-all). adminSettings/global holds only what reps may read.
+    await db.collection('adminSettings').doc('global').set({ schedulingManagerPhone: '(555) 010-0123', notificationType: 'discord' });
+    await db.collection('serverSettings').doc('notifications').set({
       notificationWebhook: 'https://example.invalid/webhook/not-a-secret',
     });
     await db.collection('easterEggs').doc('egg-1').set({ active: true });
@@ -639,6 +641,12 @@ function cases(): RuleCase[] {
       testData: true, claimedBy: 'realSetter', setterId: 'realSetter', territoryId: 'TEST-appreview-territory', status: 'new',
     }), expectTight: 'deny' },
     { id: 'setter history create', uid: 'realSetter', run: (db) => db.collection('disposition_history').doc('hist-setter').set({ userId: 'realSetter' }), expectTight: 'allow' },
+    { id: 'setter serverSettings webhook', uid: 'realSetter', run: (db) => db.collection('serverSettings').doc('notifications').get(), expectTight: 'deny' },
+    { id: 'closer serverSettings webhook', uid: 'closer', run: (db) => db.collection('serverSettings').doc('notifications').get(), expectTight: 'deny' },
+    { id: 'manager serverSettings webhook', uid: 'manager', run: (db) => db.collection('serverSettings').doc('notifications').get(), expectTight: 'deny' },
+    { id: 'admin serverSettings webhook read', uid: 'admin', run: (db) => db.collection('serverSettings').doc('notifications').get(), expectTight: 'deny' },
+    { id: 'admin serverSettings webhook write', uid: 'admin', run: (db) => db.collection('serverSettings').doc('notifications').set({ notificationWebhook: 'x' }), expectTight: 'deny' },
+    { id: 'setter serverSettings list', uid: 'realSetter', run: (db) => db.collection('serverSettings').get(), expectTight: 'deny' },
     { id: 'setter adminSettings', uid: 'realSetter', run: (db) => db.collection('adminSettings').doc('global').get(), expectTight: 'allow' },
     { id: 'setter dispositions', uid: 'realSetter', run: (db) => db.collection('dispositions').get(), expectTight: 'allow' },
     { id: 'setter own territory', uid: 'realSetter', run: (db) => db.collection('territories').doc('realTerritory').get(), expectTight: 'allow' },

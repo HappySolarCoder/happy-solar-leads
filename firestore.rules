@@ -624,6 +624,12 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // ====================== SERVER SETTINGS ======================
+    // Server-only: the notification webhook lives here (Admin SDK only). Nobody reads or writes it from a client.
+    match /serverSettings/{docId} {
+      allow read, write: if false;
+    }
+
     // ====================== USER SESSIONS ======================
     // Own doc only. Anonymous tokens are denied with everything else.
     match /userSessions/{docId} {

@@ -857,7 +857,7 @@ describe('3PL territory gate', () => {
     assert.equal(createHash('sha256').update(knock).digest('hex'), 'a00be3335708b5b54605b08f11bd37fb9fa5ada20e3c0cb428d57b58bf1dd226');
     // Re-pinned for the fieldKnockEvents deny-all match (field owner territory PR), then for territoryRequests + sameField (A-08) in the territory-request PR.
     const rules = readFileSync(new URL('../firestore.rules', import.meta.url));
-    assert.equal(createHash('sha256').update(rules).digest('hex'), 'a1f148068d232a6b1eac6952a8e0ab5551acaf63c8efbf93f2a550713f72f6bc');
+    assert.equal(createHash('sha256').update(rules).digest('hex'), '7b5448317a1140e0bc77587989e379a157a8c68b67aef0c2153f9d7b8a30e933');
     // Re-pinned for the fieldKnockEvents (uid ASC, actionAt DESC) index. Not deployed; it ships with the held rules deploy.
     const indexes = readFileSync(new URL('../firestore.indexes.json', import.meta.url));
     assert.equal(createHash('sha256').update(indexes).digest('hex'), '7838f27f7bf9be84ff815bff7f84e8da9f2a9071466d8c541bae21ac8f75ad8e');
