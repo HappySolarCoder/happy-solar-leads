@@ -1,0 +1,51 @@
+--- /workspace/pr212-qa/evidence/rules/rules-014d33e-deployed-8cab5db3-oct17.rules	2026-12-02 15:25:44.940195939 -0700
++++ firestore.rules.release	2026-12-02 15:39:15.078727541 -0700
+@@ -1,3 +1,7 @@
++// RELEASE RULES CANDIDATE. NOT DEPLOYED.
++// Built from the LIVE ruleset (best-known: 8cab5db3, Oct 17 2026, commit 014d33e) plus exactly two added blocks:
++// serverSettings (deny-all) and territoryRequests. Nothing else differs from live; see firestore.rules.release.diff.
++// firestore.rules in this repo is the tightened, undeployed development ruleset and is intentionally left alone.
+ rules_version = '2';
+ service cloud.firestore {
+   match /databases/{database}/documents {
+@@ -248,6 +252,40 @@
+       allow get, create, update, delete: if false;
+     }
+ 
++    // ====================== SERVER SETTINGS (added by the territory-requests release) ======================
++    // Server-only. The notification webhook lives in serverSettings/notifications and is read and written by the
++    // Admin SDK only (/api/notifications/discord, /api/empower-bump, /api/admin/settings). Nobody reads it from a client.
++    match /serverSettings/{docId} {
++      allow read, write: if false;
++    }
++
++    // ====================== TERRITORY REQUESTS (added by the territory-requests release) ======================
++    // Created ONLY by POST /api/territory-requests (Admin SDK: cap of 3 open per user, name from the profile, test and
++    // demo accounts refused, every corner validated). Rules cannot count, so a client create would bypass the cap.
++    // A requester reads their own (query by requesterUid, ordered by createdAt); admins read all. No client updates or deletes.
++    match /territoryRequests/{requestId} {
++      function activeRequester() {
++        let user = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
++        return user.role in ['admin', 'manager', 'setter', 'closer']
++          && user.get('isActive', true) != false
++          && user.get('approved', true) != false
++          && user.get('approvalStatus', 'approved') == 'approved'
++          && user.get('status', 'active') == 'active'
++          && user.get('deleted', false) != true
++          && user.get('deletedAt', null) == null
++          && user.get('deletionPending', false) != true
++          && user.get('isTestAccount', false) != true
++          && user.get('testData', false) != true
++          && user.get('team', '') != 'TEST';
++      }
++      allow read: if isAdmin()
++        || (signedIn()
++            && request.auth.token.firebase.sign_in_provider != 'anonymous'
++            && activeRequester()
++            && resource.data.requesterUid == uid());
++      allow create, update, delete: if false;
++    }
++
+     // ====================== DEFAULT DENY (critical security rule) ======================
+     match /{document=**} {
+       allow read, write: if false;

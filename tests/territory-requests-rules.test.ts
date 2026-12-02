@@ -7,7 +7,8 @@ import 'firebase/compat/firestore';
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 
 // Runs in the Firestore emulator: npm run test:territory-requests
-const RULES = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
+// RULES_FILE=firestore.rules.release runs the same cases against the release candidate (live ruleset + two blocks).
+const RULES = readFileSync(new URL(`../${process.env.RULES_FILE || 'firestore.rules'}`, import.meta.url), 'utf8');
 const ACTIVE = { isActive: true, approved: true, approvalStatus: 'approved', status: 'active', deleted: false, deletionPending: false };
 const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const ts = () => firebase.firestore.FieldValue.serverTimestamp();
