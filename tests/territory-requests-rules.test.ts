@@ -42,88 +42,27 @@ before(async () => {
 });
 after(async () => { await env.cleanup(); });
 
-describe('territoryRequests rules: create', () => {
-  it('lets a setter, closer, manager and admin create their own pending request', async () => {
-    await assertSucceeds(as('setter').collection('territoryRequests').doc(ID(1)).set(mine('setter')));
-    await assertSucceeds(as('closer').collection('territoryRequests').doc(ID(2)).set(mine('closer')));
-    await assertSucceeds(as('manager').collection('territoryRequests').doc(ID(3)).set(mine('manager')));
-    await assertSucceeds(as('admin').collection('territoryRequests').doc(ID(4)).set(mine('admin')));
+describe('territoryRequests rules: client create is denied (creation is POST /api/territory-requests, which enforces the cap)', () => {
+  it('denies every role, including the exact document the old client wrote', async () => {
+    const fields = buildRequestFields({ requesterUid: 'setter', requesterName: 'Setter', name: 'Maple', polygon: square() });
+    await assertFails(as('setter').collection('territoryRequests').doc(ID(1)).set({ ...fields, createdAt: ts() }));
+    await assertFails(as('closer').collection('territoryRequests').doc(ID(2)).set(mine('closer')));
+    await assertFails(as('manager').collection('territoryRequests').doc(ID(3)).set(mine('manager')));
+    await assertFails(as('admin').collection('territoryRequests').doc(ID(4)).set(mine('admin')));
+    await assertFails(as('setter').collection('territoryRequests').add(mine('setter')));
   });
 
-  it('accepts the exact document the apps build with buildRequestFields (with and without a note)', async () => {
-    const poly = square();
-    const plain = buildRequestFields({ requesterUid: 'setter', requesterName: 'Setter', name: ' Maple ', polygon: poly });
-    const noted = buildRequestFields({ requesterUid: 'setter', requesterName: 'Setter', name: 'Oak', note: 'near school', polygon: poly });
-    await assertSucceeds(as('setter').collection('territoryRequests').doc(ID(70)).set({ ...plain, createdAt: ts() }));
-    await assertSucceeds(as('setter').collection('territoryRequests').doc(ID(71)).set({ ...noted, createdAt: ts() }));
+  it('a client cannot bypass the cap by writing around the API: no create, no un-deny, no delete-and-recreate', async () => {
+    await assertFails(as('setter').collection('territoryRequests').doc(ID(900)).delete());
+    await assertFails(as('setter').collection('territoryRequests').doc(ID(900)).update({ status: 'denied' }));
+    await assertFails(as('setter').collection('territoryRequests').doc(ID(5)).set(mine('setter', { note: 'Near the school' })));
   });
 
-  it('accepts an optional short note and rejects a long one', async () => {
-    await assertSucceeds(as('setter').collection('territoryRequests').doc(ID(5)).set(mine('setter', { note: 'Near the school' })));
-    await assertFails(as('setter').collection('territoryRequests').doc(ID(6)).set(mine('setter', { note: 'n'.repeat(201) })));
-  });
-
-  it('refuses someone else as the requester', async () => {
-    await assertFails(as('setter').collection('territoryRequests').doc(ID(10)).set(mine('other')));
-  });
-
-  it('refuses any status but pending, and any server-owned field', async () => {
-    for (const [n, over] of [
-      [11, { status: 'approved' }], [12, { status: 'denied' }], [13, { status: 'approving' }],
-      [14, { territoryId: 'x' }], [15, { decidedBy: 'admin' }], [16, { denyReason: 'x' }], [17, { decidedAt: new Date() }],
-    ] as Array<[number, Record<string, unknown>]>) {
-      await assertFails(as('setter').collection('territoryRequests').doc(ID(n)).set(mine('setter', over)));
-    }
-  });
-
-  it('requires the server clock for createdAt', async () => {
-    await assertFails(as('setter').collection('territoryRequests').doc(ID(20)).set(mine('setter', { createdAt: new Date('2020-01-01') })));
-  });
-
-  it('requires a UUID document id', async () => {
-    await assertFails(as('setter').collection('territoryRequests').doc('not-a-uuid').set(mine('setter')));
-  });
-
-  it('caps the vertex count at 80 and needs at least 3', async () => {
-    const ring = (n: number) => Array.from({ length: n }, (_, i) => ({ lat: 42.9 + 0.001 * Math.cos(i), lng: -78.8 + 0.001 * Math.sin(i) }));
-    await assertSucceeds(as('setter').collection('territoryRequests').doc(ID(30)).set(mine('setter', { polygon: ring(80) })));
-    await assertFails(as('setter').collection('territoryRequests').doc(ID(31)).set(mine('setter', { polygon: ring(81) })));
-    await assertFails(as('setter').collection('territoryRequests').doc(ID(32)).set(mine('setter', { polygon: ring(2) })));
-    await assertFails(as('setter').collection('territoryRequests').doc(ID(33)).set(mine('setter', { polygon: [] })));
-  });
-
-  it('refuses an invalid polygon: not a list, bad points, out-of-range coordinates, extra point keys', async () => {
-    const cases: unknown[] = [
-      'polygon', { lat: 1, lng: 1 }, [1, 2, 3],
-      [{ lat: 'a', lng: 1 }, { lat: 1, lng: 1 }, { lat: 2, lng: 2 }],
-      [{ lat: 91, lng: 0 }, { lat: 91, lng: 0.01 }, { lat: 91.01, lng: 0 }],
-      [{ lat: 0, lng: 181 }, { lat: 0, lng: 181 }, { lat: 0.01, lng: 181 }],
-      [{ lat: 42.9, lng: -78.8, z: 1 }, { lat: 42.91, lng: -78.8 }, { lat: 42.91, lng: -78.79 }],
-    ];
-    let n = 40;
-    for (const polygon of cases) await assertFails(as('setter').collection('territoryRequests').doc(ID(n++)).set(mine('setter', { polygon })));
-  });
-
-  it('refuses an area that is too large (corners more than 0.35 degrees apart)', async () => {
-    await assertFails(as('setter').collection('territoryRequests').doc(ID(60)).set(mine('setter', { polygon: square(42.0, -78.8, 1.0) })));
-    await assertFails(as('setter').collection('territoryRequests').doc(ID(61)).set(mine('setter', { polygon: [...square(), { lat: 45, lng: -70 }] })));
-    await assertSucceeds(as('setter').collection('territoryRequests').doc(ID(62)).set(mine('setter', { polygon: square(42.9, -78.8, 0.3) })));
-  });
-
-  it('refuses unapproved, anonymous and test accounts', async () => {
+  it('denies unapproved, anonymous, test and signed-out users too', async () => {
     await assertFails(as('pending').collection('territoryRequests').doc(ID(72)).set(mine('pending')));
     await assertFails(as('setter', 'anonymous').collection('territoryRequests').doc(ID(73)).set(mine('setter')));
-    await assertFails(as('demo').collection('territoryRequests').doc(ID(72)).set(mine('demo')));
-    await assertFails(env.unauthenticatedContext().firestore().collection('territoryRequests').doc(ID(73)).set(mine('setter')));
-  });
-
-  it('refuses a missing required field and an unknown field', async () => {
-    const { name: _name, ...noName } = mine('setter');
-    void _name;
-    await assertFails(as('setter').collection('territoryRequests').doc(ID(80)).set(noName));
-    await assertFails(as('setter').collection('territoryRequests').doc(ID(81)).set(mine('setter', { extra: 1 })));
-    await assertFails(as('setter').collection('territoryRequests').doc(ID(82)).set(mine('setter', { name: '' })));
-    await assertFails(as('setter').collection('territoryRequests').doc(ID(83)).set(mine('setter', { name: 'n'.repeat(61) })));
+    await assertFails(as('demo').collection('territoryRequests').doc(ID(74)).set(mine('demo')));
+    await assertFails(env.unauthenticatedContext().firestore().collection('territoryRequests').doc(ID(75)).set(mine('setter')));
   });
 });
 

@@ -7,6 +7,8 @@ import { createTerritoryRequestHandlers } from '../app/utils/server/territoryReq
 import { validateRequestPolygon, requesterStatus } from '../app/utils/territoryRequests.ts';
 
 // Runs in the Firestore emulator with the real admin SDK: npm run test:territory-requests
+// Never run this against a real project: without the emulator the firebase-admin calls below would hit live data.
+if (!process.env.FIRESTORE_EMULATOR_HOST) throw new Error('tests/territory-requests.test.ts must run under the Firestore emulator (FIRESTORE_EMULATOR_HOST is unset). Use: npm run test:territory-requests');
 // The real assignment path (territoryV2) runs; nothing is mocked except sign-in.
 const app = getApps()[0] ?? initializeApp({ projectId: 'demo-happy-solar' });
 const db: Firestore = getFirestore(app);
@@ -276,5 +278,116 @@ describe('territory requests: shared polygon rules', () => {
     assert.throws(() => validateRequestPolygon([{ lat: 1, lng: 1 }]), /3 and 80/);
     assert.throws(() => validateRequestPolygon(square(90, 0, 0.01)), /invalid coordinates/);
     assert.throws(() => validateRequestPolygon('x'), /3 and 80/);
+  });
+});
+
+const CAP_MESSAGE = 'You have 3 pending territory requests. Wait for an admin to review them before sending another.';
+const create = (as: string | null, n: number, over: Record<string, unknown> = {}) =>
+  call('POST', as, { body: { action: 'create', id: ID(n), name: `Area ${n}`, polygon: square(42.9 + n * 0.02), ...over } });
+
+describe('territory requests: create (POST) and the cap of 3 pending per user', () => {
+  it('creates a pending request; name comes from the profile, never from the client; createdAt is the server clock', async () => {
+    const res = await create('rep', 1, { requesterName: 'The CEO', requesterUid: 'admin', status: 'approved', note: ' near the school ' });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.deepEqual({ id: body.id, status: body.status, replayed: body.replayed }, { id: ID(1), status: 'pending', replayed: undefined });
+    const doc = (await reqDoc(1))!;
+    assert.equal(doc.requesterUid, 'rep');
+    assert.equal(doc.requesterName, 'Riley Rep', 'spoofed requesterName ignored');
+    assert.equal(doc.status, 'pending');
+    assert.equal(doc.note, 'near the school');
+    assert.ok(doc.createdAt instanceof Timestamp);
+    assert.deepEqual(Object.keys(doc).sort(), ['createdAt', 'name', 'note', 'polygon', 'requesterName', 'requesterUid', 'status']);
+  });
+
+  it('the 4th open request is refused with the exact message and the code request_cap; nothing is written', async () => {
+    for (const n of [1, 2, 3]) assert.equal((await create('rep', n)).status, 200);
+    const res = await create('rep', 4);
+    assert.equal(res.status, 409);
+    const body = await res.json();
+    assert.equal(body.error, CAP_MESSAGE);
+    assert.equal(body.code, 'request_cap');
+    assert.equal(await count('territoryRequests'), 3);
+    assert.equal((await create('other', 5)).status, 200, 'another user is not affected');
+  });
+
+  it('a replay of the same request id is the original, not a new request, and is not blocked or counted by the cap', async () => {
+    for (const n of [1, 2, 3]) await create('rep', n);
+    const replay = await create('rep', 2);
+    assert.equal(replay.status, 200);
+    assert.equal((await replay.json()).replayed, true);
+    assert.equal(await count('territoryRequests'), 3);
+    const first = await create('rep', 9);
+    assert.equal(first.status, 409);
+    const sameIdOtherUser = await create('other', 1);
+    assert.equal(sameIdOtherUser.status, 409);
+    assert.equal((await sameIdOtherUser.json()).code, 'request_conflict');
+  });
+
+  it('a decision frees a slot: approved, denied and approving behave correctly (approving still counts)', async () => {
+    for (const n of [1, 2, 3]) await create('rep', n);
+    await seedRequest(0, { requesterUid: 'rep', status: 'approving' });
+    // 3 pending + 1 approving was seeded directly; the cap is read-time, so it is already full.
+    assert.equal((await create('rep', 4)).status, 409);
+    assert.equal((await deny('admin', ID(1), 'no')).status, 200);
+    assert.equal((await create('rep', 4)).status, 409, 'approving still counts: 2 pending + 1 approving');
+    await db.collection('territoryRequests').doc(ID(0)).delete();
+    assert.equal((await create('rep', 4)).status, 200, 'a denied request no longer counts');
+    assert.equal((await create('rep', 5)).status, 409);
+  });
+
+  it('six creates at the same moment still leave exactly three requests (the count runs in the transaction)', async () => {
+    const results = await Promise.all([1, 2, 3, 4, 5, 6].map((n) => create('rep', n)));
+    const statuses = results.map((r) => r.status).sort();
+    assert.equal(statuses.filter((s) => s === 200).length, 3, JSON.stringify(statuses));
+    assert.equal(statuses.filter((s) => s === 409).length, 3);
+    assert.equal(await count('territoryRequests'), 3);
+  });
+
+  it('validates every corner on the server: 400, nothing written', async () => {
+    const ring = (k: number) => Array.from({ length: k }, (_, i) => ({ lat: 42.9 + 0.003 * Math.cos(i / 13), lng: -78.8 + 0.003 * Math.sin(i / 13) }));
+    const cases: unknown[] = [
+      ring(81), ring(2), 'polygon', [],
+      square(42.0, -78.8, 1.0),
+      [{ lat: 42.9, lng: -78.8 }, { lat: 42.91, lng: -78.8 }, { lat: 42.91, lng: -78.79 }, { lat: 120, lng: -78.79 }, { lat: 42.9, lng: -78.79 }],
+      [{ lat: 42.9, lng: -78.8 }, { lat: 42.91, lng: -78.79 }, { lat: 42.9, lng: -78.79 }, { lat: 42.91, lng: -78.8 }],
+    ];
+    let n = 100;
+    for (const polygon of cases) {
+      const res = await create('rep', n++, { polygon });
+      assert.equal(res.status, 400, JSON.stringify(polygon).slice(0, 80));
+      assert.equal((await res.json()).code, 'validation');
+    }
+    assert.equal((await create('rep', 200, { name: '   ' })).status, 400);
+    assert.equal((await call('POST', 'rep', { body: { action: 'create', id: 'not-a-uuid', name: 'x', polygon: square() } })).status, 400);
+    assert.equal(await count('territoryRequests'), 0);
+  });
+
+  it('demo, test and unapproved accounts are refused on the server; no sign-in is a 401', async () => {
+    const odd: Record<string, Record<string, unknown>> = {
+      demoTeam: { ...ACTIVE, role: 'setter', name: 'Demo', team: 'TEST' },
+      demoFlag: { ...ACTIVE, role: 'setter', name: 'Demo', isTestAccount: true },
+      demoData: { ...ACTIVE, role: 'setter', name: 'Demo', testData: true },
+      'user-test-7': { ...ACTIVE, role: 'setter', name: 'Seed' },
+      mail: { ...ACTIVE, role: 'setter', name: 'Mail', email: 'x@test.com' },
+    };
+    for (const [id, data] of Object.entries(odd)) await db.collection('users').doc(id).set(data);
+    for (const id of Object.keys(odd)) {
+      const res = await create(id, 1);
+      assert.equal(res.status, 403, id);
+      assert.equal((await res.json()).code, 'test_account', id);
+    }
+    await db.collection('users').doc('pendingUser').set({ ...ACTIVE, role: 'setter', approved: false, approvalStatus: 'pending', name: 'P' });
+    const pend = await create('pendingUser', 1);
+    assert.equal(pend.status, 403); assert.equal((await pend.json()).code, 'not_approved');
+    assert.equal((await create('ghost', 1)).status, 403, 'no user profile');
+    assert.equal((await create(null, 1)).status, 401);
+    assert.equal(await count('territoryRequests'), 0);
+  });
+
+  it('the admin routes are still admin-only: a rep cannot approve or list, and create does not unlock them', async () => {
+    await create('rep', 1);
+    assert.equal((await approve('rep', ID(1))).status, 403);
+    assert.equal((await call('GET', 'rep', { query: '?countOnly=1' })).status, 403);
   });
 });

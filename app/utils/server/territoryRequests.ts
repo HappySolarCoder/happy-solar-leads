@@ -1,14 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
-import type { DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
+import { FieldValue, type DocumentSnapshot, type Firestore } from 'firebase-admin/firestore';
+import { isDeniedAccount } from './requireApprovedUser';
+import { isTestAccount } from './discordNotification';
 import type { adminAuth, adminDb } from '../firebase-admin';
 import { territoryErrorCode, territoryV2 } from './territoryManagementV2';
 import { mayManageTerritories, polygonsOverlap, type TerritoryMember } from '../territoryManager';
 import {
   MAX_DENY_REASON,
   MAX_PENDING_COUNT,
+  MAX_PENDING_PER_USER,
+  PENDING_CAP_MESSAGE,
   MAX_REQUEST_LIST,
   REQUEST_ID_PATTERN,
   TERRITORY_REQUESTS,
+  buildRequestFields,
   cleanRequestText,
   requesterStatus,
   validateRequestPolygon,
@@ -72,6 +77,55 @@ export function createTerritoryRequestHandlers(deps: Deps) {
     const actor = member(await db.collection('users').doc(uid).get());
     if (actor.role !== 'admin' || !mayManageTerritories(actor)) fail('Only admins can review territory requests.', 403);
     return { actor, db };
+  }
+
+  /** Any approved, active, non-test user may ask for an area. The requester name always comes from their profile. */
+  async function requesterFor(req: NextRequest): Promise<{ uid: string; name: string; db: Firestore }> {
+    const token = req.headers.get('authorization')?.match(/^Bearer (.+)$/)?.[1];
+    if (!token) fail('Sign in again to request a territory.', 401);
+    let uid: string;
+    try {
+      uid = (await adminAuth().verifyIdToken(token!, true)).uid;
+    } catch {
+      return fail('Your session expired. Sign in again.', 401);
+    }
+    const db = adminDb();
+    const snap = await db.collection('users').doc(uid).get();
+    const user = snap.data() as Record<string, unknown> | undefined;
+    if (isDeniedAccount(snap.exists, user)) fail('This account is not approved.', 403);
+    const u = user!;
+    // Same notion as firestore.rules isTest(), plus the seeded test users the Discord route refuses.
+    if (u.isTestAccount === true || u.testData === true || String(u.team || '').toUpperCase() === 'TEST' || isTestAccount(uid, u)) {
+      fail('Test accounts cannot request territories.', 403);
+    }
+    const name = cleanRequestText(u.name, 80) || cleanRequestText(u.displayName, 80) || 'Rep';
+    return { uid, name, db };
+  }
+
+  async function create(who: { uid: string; name: string; db: Firestore }, body: { id?: unknown; name?: unknown; note?: unknown; polygon?: unknown }) {
+    if (typeof body.id !== 'string' || !REQUEST_ID_PATTERN.test(body.id)) fail('Choose a request id (a UUID).');
+    let fields;
+    try {
+      // Validates every corner of the polygon (3 to 80, ranges, no crossing, size) and cleans the text.
+      fields = buildRequestFields({ requesterUid: who.uid, requesterName: who.name, name: body.name as string, note: body.note as string, polygon: body.polygon });
+    } catch (e) {
+      return fail((e as Error).message, 400);
+    }
+    const ref = who.db.collection(TERRITORY_REQUESTS).doc(body.id);
+    return who.db.runTransaction(async (tx) => {
+      const existing = await tx.get(ref);
+      // A retry of the same request (lost response, remount): the original, not a new request, and not counted against the cap.
+      if (existing.exists) {
+        if (existing.data()!.requesterUid !== who.uid) fail('That request id is already in use.', 409);
+        return { id: ref.id, status: requesterStatus(existing.data()!.status), replayed: true };
+      }
+      const open = await tx.get(
+        who.db.collection(TERRITORY_REQUESTS).where('requesterUid', '==', who.uid).where('status', 'in', ['pending', 'approving']).limit(MAX_PENDING_PER_USER),
+      );
+      if (open.size >= MAX_PENDING_PER_USER) fail(PENDING_CAP_MESSAGE, 409);
+      tx.create(ref, { ...fields, createdAt: FieldValue.serverTimestamp() });
+      return { id: ref.id, status: 'pending' as const };
+    });
   }
 
   function errorResponse(error: unknown) {
@@ -222,13 +276,15 @@ export function createTerritoryRequestHandlers(deps: Deps) {
 
   async function POST(req: NextRequest) {
     try {
-      const { actor, db } = await adminFor(req);
-      let body: { action?: unknown; id?: unknown; reason?: unknown };
+      let body: { action?: unknown; id?: unknown; reason?: unknown; name?: unknown; note?: unknown; polygon?: unknown };
       try {
         body = await req.json();
       } catch {
         return fail('Invalid request.');
       }
+      // Creating is open to any approved non-test user; deciding stays admin-only.
+      if (body.action === 'create') return json({ success: true, ...(await create(await requesterFor(req), body)) });
+      const { actor, db } = await adminFor(req);
       if (typeof body.id !== 'string' || !REQUEST_ID_PATTERN.test(body.id)) fail('Choose a request.');
       if (body.action === 'approve') return json({ success: true, ...(await approve(actor, db, body.id as string)) });
       if (body.action === 'deny') return json({ success: true, ...(await deny(actor, db, body.id as string, body.reason)) });

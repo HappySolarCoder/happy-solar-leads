@@ -24,6 +24,10 @@ type Operation = {
 /** Stable machine-readable reason for an error response. The `error` text is unchanged (14.31 phones match it). */
 export function territoryErrorCode(status: number, message: string): string {
     if (status === 401) return 'sign_in';
+    if (/pending territory requests/.test(message)) return 'request_cap';
+    if (/Test accounts cannot/.test(message)) return 'test_account';
+    if (/account is not approved/.test(message)) return 'not_approved';
+    if (/request id is already in use/.test(message)) return 'request_conflict';
     if (/Choose a rep/.test(message)) return 'rep_required';
     if (/overlaps a saved (territory|area)/.test(message)) return 'overlap';
     if (/already used for another assignment/.test(message)) return 'request_conflict';
