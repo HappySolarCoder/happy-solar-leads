@@ -5,6 +5,7 @@ import {
   type RequireApprovedUserDeps,
   type UserProfile,
 } from './requireApprovedUser';
+import { contentFingerprint, IDEMPOTENCY_KEY_PATTERN, type ClaimStore } from './notificationClaims';
 
 export const DISCORD_NOTIFICATION_LIMIT = 8;
 export const DISCORD_NOTIFICATION_WINDOW_MS = 60_000;
@@ -43,6 +44,8 @@ export type DiscordNotificationDeps = RequireApprovedUserDeps & {
   postDiscord: (url: string, body: DiscordPostBody) => Promise<{ ok: boolean; status: number }>;
   now?: () => number;
   rateLimitStore?: RateLimitStore;
+  /** Dedupe store for the Idempotency-Key header. Without it (or without a key) behavior is unchanged. */
+  claims?: ClaimStore;
 };
 
 type SchedulingFields = {
@@ -336,8 +339,10 @@ export async function postDiscordWebhook(url: string, body: DiscordPostBody): Pr
 export async function handleDiscordNotification(input: {
   authorization: string | null;
   body: unknown;
+  /** Idempotency-Key header: one client-minted key per send intent. */
+  idempotencyKey?: string | null;
   deps: DiscordNotificationDeps;
-}): Promise<{ status: number; body: { error?: string; success?: boolean }; headers?: Record<string, string> }> {
+}): Promise<{ status: number; body: { error?: string; success?: boolean; duplicate?: boolean }; headers?: Record<string, string> }> {
   let approved;
   try {
     approved = await requireApprovedUser(input.authorization, input.deps);
@@ -361,6 +366,26 @@ export async function handleDiscordNotification(input: {
 
   const now = input.deps.now?.() ?? Date.now();
   const store = input.deps.rateLimitStore ?? HITS;
+
+  const sender = typeof approved.user.name === 'string' ? approved.user.name : '';
+  const content = parsed.kind === 'test'
+    ? DISCORD_TEST_CONTENT
+    : buildSchedulingContent(parsed.fields, sender);
+
+  if (content.length > DISCORD_CONTENT_MAX) {
+    return { status: 400, body: { error: 'Notification is too long.' } };
+  }
+
+  // Idempotency (scheduling only). A malformed key is ignored, so a bad header never blocks a send.
+  const rawKey = typeof input.idempotencyKey === 'string' ? input.idempotencyKey.trim() : '';
+  const key = parsed.kind === 'scheduling' && input.deps.claims && IDEMPOTENCY_KEY_PATTERN.test(rawKey) ? rawKey : '';
+  const fingerprint = contentFingerprint(content);
+  if (key) {
+    const seen = await input.deps.claims!.peek(approved.uid, key, fingerprint, now);
+    if (seen === 'sent') return { status: 200, body: { success: true, duplicate: true } };
+    if (seen === 'conflict') return { status: 409, body: { error: 'This send key was already used for different details.' } };
+  }
+
   if (!allowDiscordNotification(approved.uid, now, store)) {
     return {
       status: 429,
@@ -374,18 +399,20 @@ export async function handleDiscordNotification(input: {
     return { status: 503, body: { error: 'Discord notifications are not configured.' } };
   }
 
-  const sender = typeof approved.user.name === 'string' ? approved.user.name : '';
-  const content = parsed.kind === 'test'
-    ? DISCORD_TEST_CONTENT
-    : buildSchedulingContent(parsed.fields, sender);
-
-  if (content.length > DISCORD_CONTENT_MAX) {
-    return { status: 400, body: { error: 'Notification is too long.' } };
+  if (key) {
+    const claim = await input.deps.claims!.claim(approved.uid, key, fingerprint, now);
+    if (claim.state === 'sent') return { status: 200, body: { success: true, duplicate: true } };
+    if (claim.state === 'conflict') return { status: 409, body: { error: 'This send key was already used for different details.' } };
+    if (claim.state === 'inflight') {
+      return { status: 409, body: { error: 'This message is already being sent.' }, headers: { 'Retry-After': '2' } };
+    }
   }
 
   const posted = await input.deps.postDiscord(webhookUrl, discordPostBody(content));
   if (!posted.ok) {
+    if (key) await input.deps.claims!.release(approved.uid, key).catch(() => {});
     return { status: 502, body: { error: 'Discord did not accept the notification.' } };
   }
+  if (key) await input.deps.claims!.markSent(approved.uid, key, now).catch(() => {});
   return { status: 200, body: { success: true } };
 }

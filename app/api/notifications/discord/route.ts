@@ -5,6 +5,7 @@ import {
   postDiscordWebhook,
   resolveDiscordWebhookUrl,
 } from '@/app/utils/server/discordNotification';
+import { firestoreClaimStore } from '@/app/utils/server/notificationClaims';
 
 const SETTINGS_DOC_ID = 'global';
 
@@ -20,7 +21,9 @@ export async function POST(request: NextRequest) {
     const result = await handleDiscordNotification({
       authorization: request.headers.get('authorization'),
       body,
+      idempotencyKey: request.headers.get('idempotency-key'),
       deps: {
+        claims: firestoreClaimStore(adminDb()),
         verifyIdToken: (token, checkRevoked) => adminAuth().verifyIdToken(token, checkRevoked),
         getUser: async (uid) => {
           const doc = await adminDb().collection('users').doc(uid).get();
