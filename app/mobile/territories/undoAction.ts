@@ -3,7 +3,6 @@
 export const UNDO_TOAST_MS = 10_000;
 export const UNDO_FINISH_WAIT_MS = 60_000;
 /** Each undo-assignment / restore POST already pages on the server (10). Re-send until done. */
-export const UNDO_RESENDS = 30;
 
 export const UNDO_CHANGED_MESSAGE = "Something changed. Refresh and try again.";
 export const UNDO_UNSURE_MESSAGE = "Not sure it went through. Check the list.";
@@ -40,8 +39,11 @@ export type UndoToastModel = {
   refreshOnly: boolean;
 };
 
-export function toastLabel(kind: UndoKind, name: string, rep: string, pins: number) {
-  if (kind === "create") return `${name} assigned to ${rep} · ${pins} pins`;
+export function toastLabel(kind: UndoKind, name: string, rep: string, pins: number, counting = true) {
+  if (kind === "create") {
+    if (!counting) return `${name} assigned to ${rep}`;
+    return `${name} assigned to ${rep} · ${pins} pins`;
+  }
   if (kind === "transfer") return `${name} moved to ${rep}`;
   return `${name} deleted · pin history kept`;
 }
@@ -80,8 +82,9 @@ export function parseFrozenBody(frozen: string): Record<string, unknown> {
   return JSON.parse(frozen) as Record<string, unknown>;
 }
 
-export function shouldDismissToast(expiresAt: number, now: number, undoing: boolean) {
-  if (undoing) return false;
+/** The clock pauses while Undo is in flight or the forward save is still finishing. */
+export function shouldDismissToast(expiresAt: number, now: number, hold: boolean) {
+  if (hold) return false;
   return now >= expiresAt;
 }
 
@@ -92,40 +95,67 @@ export function resumeExpiry(remainingMs: number, now: number) {
 type Progress = {
   done?: boolean;
   changed?: number;
+  scanned?: number;
   id?: string;
   operationId?: string;
   replayed?: boolean;
   resumeRequired?: boolean;
 };
 
+/** Matches the server: at most 10 pages inside one call, then the client may send the same body again. */
+export const UNDO_PAGE_BUDGET = 10;
+export const UNDO_TIME_BUDGET_MS = 60_000;
+
+function undoBudgetError() {
+  return Object.assign(new Error("No response from the server. Your boundary is kept. Try again."), {
+    status: 0,
+    code: "timeout",
+    ambiguous: true,
+  });
+}
+
 export async function postUntilDone(
   request: (body: Record<string, unknown>) => Promise<Progress>,
   firstBody: Record<string, unknown>,
   mode: UndoKind,
+  options: { now?: () => number; pageBudget?: number; timeBudgetMs?: number } = {},
 ): Promise<{ done: boolean; changed: number }> {
-  const first = await request(firstBody);
-  if (mode === "create") {
-    let page = first;
-    let guard = 0;
-    while (page.done === false && guard < UNDO_RESENDS) {
-      const before = page.changed;
-      page = await request(firstBody);
-      guard += 1;
-      if (page.done === false && page.changed === before) {
-        throw new Error("The undo stopped advancing. Please retry.");
-      }
+  const now = options.now ?? Date.now;
+  const started = now();
+  const pageBudget = options.pageBudget ?? UNDO_PAGE_BUDGET;
+  const timeBudget = options.timeBudgetMs ?? UNDO_TIME_BUDGET_MS;
+  const expired = () => now() - started > timeBudget;
+  if (expired()) throw undoBudgetError();
+  let page: Progress;
+  let pages = 0;
+  try {
+    page = await request(firstBody);
+    pages += 1;
+  } catch (error) {
+    throw error;
+  }
+  while (page.done === false && pages < pageBudget) {
+    if (expired()) throw undoBudgetError();
+    const before = page.scanned;
+    const nextBody = mode === "create" || mode === "delete"
+      ? firstBody
+      : {
+          action: "continue-assignment",
+          id: String(page.id || firstBody.id || ""),
+          operationId: String(page.operationId || firstBody.requestId || ""),
+        };
+    try {
+      page = await request(nextBody);
+      pages += 1;
+    } catch (error) {
+      throw error;
     }
-    return { done: page.done !== false, changed: page.changed || 0 };
+    if (page.done === false && typeof before === "number" && page.scanned === before) {
+      throw new Error("The undo stopped advancing. Please retry.");
+    }
   }
-  let page = first;
-  let guard = 0;
-  while (page.done === false && guard < UNDO_RESENDS) {
-    const id = String(page.id || firstBody.id || "");
-    const operationId = String(page.operationId || firstBody.requestId || "");
-    page = await request({ action: "continue-assignment", id, operationId });
-    guard += 1;
-  }
-  return { done: page.done !== false, changed: page.changed || 0 };
+  if (page.done === false) throw new Error("The undo stopped advancing. Please retry.");
+  return { done: true, changed: page.changed || 0 };
 }
 
 export function classifyUndoError(error: unknown): { message: string; removeUndo: boolean; refreshOnly: boolean } {

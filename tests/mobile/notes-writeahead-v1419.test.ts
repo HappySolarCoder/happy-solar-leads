@@ -2043,6 +2043,7 @@ test("xCoOverLimit and xCoOverLimitDirect keep a 60k note and park the second", 
   const firstText = "A".repeat(60_000);
   const secondText = "B".repeat(60_000);
   assert.ok(firstText.length + secondText.length > NOTES_MAX_CHARS);
+  resetServerClockForTests();
   resetQueueSeqForTests();
   const first = acceptDisposition([], note("sixty-a", firstText, "S"));
   const second = acceptDisposition([first], note("sixty-b", secondText, "S", {
@@ -2052,8 +2053,10 @@ test("xCoOverLimit and xCoOverLimitDirect keep a 60k note and park the second", 
   assert.deepEqual(supersededNotesIds([first], second), []);
   let rows = [first, second];
   const holder = { notes: "S" };
+  const sendNow = Date.parse(at) + 40 * 24 * 60 * 60 * 1000;
   await syncOutbox(outbox(() => rows, (next) => { rows = next; }, async (row) => {
     await deliverFieldDispo(row, owner, {
+      now: () => sendNow,
       getToken: async () => "token",
       commit: async () => { throw Error("notes use the route"); },
       post: async (_path, init) => {
@@ -2062,7 +2065,7 @@ test("xCoOverLimit and xCoOverLimitDirect keep a 60k note and park the second", 
         return routePost(holder)(_path, init);
       },
     });
-  }));
+  }, sendNow));
   assert.equal(holder.notes, firstText);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].notes, secondText);

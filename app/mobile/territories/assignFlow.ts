@@ -49,9 +49,23 @@ export function assignButtonLabel(input: {
   return `Assign to ${input.repName}`;
 }
 
-/** The recent-rep chip is the assign action, so draw + assign stays four taps. */
-export function recentChipCommitsAssign() {
-  return true;
+/** One-tap assign only when create Undo can put the pins back. Otherwise the chip only selects. */
+export function recentChipCommitsAssign(undoAvailable = false) {
+  return undoAvailable === true;
+}
+
+/**
+ * Once a request may have left the phone, later edits stay on that requestId.
+ * A different body does not send until Start over learns the first one was not saved.
+ */
+export function lockedRequestDecision(
+  pending: { key: string; requestId: string } | null,
+  locked: boolean,
+  bodyKey: string,
+): "send-same" | "send-new" | "blocked" {
+  if (locked && pending) return pending.key === bodyKey ? "send-same" : "blocked";
+  if (pending && pending.key === bodyKey) return "send-same";
+  return "send-new";
 }
 
 export function saveNeedsRep(rep: string) {
@@ -146,6 +160,70 @@ export function startOverDecision(probe: { found: boolean; archived: boolean }):
   return probe.found && !probe.archived ? "select-saved" : "clear";
 }
 
+export const START_OVER_UNCONFIRMED = "Couldn't confirm. Try again.";
+
+/** A failed version check keeps the pending id unless the server definitely does not have it. */
+export function classifyStartOver(result: {
+  ok: boolean;
+  status?: number;
+  code?: string;
+  body?: unknown;
+  id: string;
+}): "select-saved" | "clear" | "keep" {
+  if (!result.ok) {
+    if (result.status === 404 || result.code === "not_found") return "clear";
+    return "keep";
+  }
+  return startOverDecision(versionProbe(result.body, result.id));
+}
+
+/** #212 cheap read: one territory version, not the summary list. */
+export function versionReadPath(id: string) {
+  return `/api/territory-management?version=${encodeURIComponent(id)}`;
+}
+
+export function isCheapVersionRead(body: unknown) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return false;
+  const record = body as { version?: unknown; territories?: unknown };
+  return typeof record.version === "string" && !Array.isArray(record.territories);
+}
+
+export const FINISH_CHEAP_POLL_MS = 5_000;
+export const FINISH_PROD_POLL_MS = 10_000;
+export const FINISH_POLL_CAP_MS = 60_000;
+/** Today's server answers ?version= with the full list. Do not read that list more than twice. */
+export const FINISH_FULL_LIST_MAX = 2;
+
+export function planFinishPoll(input: {
+  elapsedMs: number;
+  fullListReads: number;
+  lastWasCheap: boolean;
+}): { action: "stop" } | { action: "read"; waitAfterMs: number } {
+  if (input.elapsedMs >= FINISH_POLL_CAP_MS) return { action: "stop" };
+  if (!input.lastWasCheap && input.fullListReads >= FINISH_FULL_LIST_MAX) return { action: "stop" };
+  return {
+    action: "read",
+    waitAfterMs: input.lastWasCheap ? FINISH_CHEAP_POLL_MS : FINISH_PROD_POLL_MS,
+  };
+}
+
+export function createOfflineRetry() {
+  let job: null | (() => Promise<void> | void) = null;
+  return {
+    arm(fn: () => Promise<void> | void) {
+      job = fn;
+    },
+    abandon() {
+      job = null;
+    },
+    take() {
+      const fn = job;
+      job = null;
+      return fn;
+    },
+  };
+}
+
 export type TapStep = { label: string; keys?: number; tap?: boolean };
 
 export function countTapSteps(steps: TapStep[]) {
@@ -190,14 +268,18 @@ export function legacyTapSteps(task: "draw-assign" | "transfer" | "delete"): Tap
   ];
 }
 
-export function drawAssignSteps(repInRecents: boolean): TapStep[] {
+export function drawAssignSteps(repInRecents: boolean, undoAvailable = false): TapStep[] {
   const steps: TapStep[] = [
     { label: "New area" },
     { label: "First corner" },
     { label: "Opposite corner" },
   ];
-  if (repInRecents && recentChipCommitsAssign()) {
+  if (repInRecents && recentChipCommitsAssign(undoAvailable)) {
     steps.push({ label: "Recent rep" });
+    return steps;
+  }
+  if (repInRecents) {
+    steps.push({ label: "Recent rep" }, { label: "Assign" });
     return steps;
   }
   steps.push({ label: "All reps…" }, { label: "Pick rep" }, { label: "Assign" });
@@ -226,10 +308,10 @@ export function deleteTapSteps(restore: boolean | undefined): TapStep[] {
 export function measureTaps(
   era: "before" | "after",
   task: "draw-assign" | "transfer" | "delete",
-  options: { repInRecents?: boolean; restore?: boolean } = {},
+  options: { repInRecents?: boolean; restore?: boolean; undo?: boolean } = {},
 ) {
   if (era === "before") return countTapSteps(legacyTapSteps(task));
-  if (task === "draw-assign") return countTapSteps(drawAssignSteps(options.repInRecents !== false));
+  if (task === "draw-assign") return countTapSteps(drawAssignSteps(options.repInRecents !== false, options.undo === true));
   if (task === "transfer") return countTapSteps(transferTapSteps());
   return countTapSteps(deleteTapSteps(options.restore));
 }

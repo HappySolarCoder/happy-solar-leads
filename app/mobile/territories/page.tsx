@@ -15,6 +15,7 @@ import {
   type TerritoryHttpResult,
   type TerritoryLoadResult,
 } from "./loadTerritories";
+import { versionReadPath } from "./assignFlow";
 import {
   assertOnlineForSave,
   raceTerritorySend,
@@ -32,7 +33,7 @@ async function request<T = TerritoryData>(
     auth?.currentUser ? auth.currentUser.getIdToken() : Promise.resolve(undefined),
   );
   const path = version
-    ? `/api/territory-management?version=${encodeURIComponent(version)}`
+    ? versionReadPath(version)
     : posting
       ? "/api/territory-management"
       : TERRITORY_SUMMARY_PATH;

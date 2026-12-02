@@ -5,19 +5,27 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import {
   assignButtonLabel,
+  classifyStartOver,
+  createOfflineRetry,
   decideBoundary,
   deleteNeedsConfirm,
   deleteTapSteps,
   drawAssignSteps,
+  FINISH_FULL_LIST_MAX,
+  FINISH_PROD_POLL_MS,
   initialAssignmentRep,
   initialTransferRep,
   inspectRep,
+  isCheapVersionRead,
   measureTaps,
+  planFinishPoll,
+  lockedRequestDecision,
   recentChipCommitsAssign,
   resolvedTerritoryName,
-  startOverDecision,
+  START_OVER_UNCONFIRMED,
   transferTapSteps,
   versionProbe,
+  versionReadPath,
 } from "../../app/mobile/territories/assignFlow";
 import {
   dropRecent,
@@ -29,8 +37,10 @@ import {
 } from "../../app/mobile/territories/recentReps";
 import {
   assertOnlineForSave,
+  raceHang,
   raceTerritorySend,
   readTerritoryToken,
+  shouldLockAfterError,
   type TerritoryTimers,
 } from "../../app/mobile/territories/territoryTransport";
 import {
@@ -45,9 +55,11 @@ import {
   classifyUndoError,
   freezeBody,
   parseFrozenBody,
+  postUntilDone,
   reverseTransferBody,
   shouldDismissToast,
   toastLabel,
+  UNDO_PAGE_BUDGET,
   UNDO_TOAST_MS,
 } from "../../app/mobile/territories/undoAction";
 import { filterPeople, focusPickerSearch, recentPeople, sortPeople } from "../../app/mobile/_components/PersonPicker";
@@ -233,13 +245,22 @@ test("token and request deadlines, cancel, and offline do not invent a second sa
   assert.throws(() => assertOnlineForSave(() => false), (error: { code?: string }) => error.code === "offline");
 });
 
-test("start over selects a ghost save and only clears a missing one", () => {
-  const saved = versionProbe({ id: "req-1", version: "2:1", archived: false, assignment: { done: true } }, "req-1");
-  assert.equal(startOverDecision(saved), "select-saved");
-  const summary = versionProbe({ territories: [{ id: "req-1", version: "2:1" }] }, "req-1");
-  assert.equal(summary.found, true);
-  assert.equal(startOverDecision(versionProbe({ error: "missing" }, "req-1")), "clear");
-  assert.equal(startOverDecision({ found: true, archived: true }), "clear");
+test("start over clears a pending save only on a definite miss", () => {
+  assert.equal(classifyStartOver({
+    ok: true,
+    id: "req-1",
+    body: { id: "req-1", version: "2:1", archived: false, assignment: { done: true } },
+  }), "select-saved");
+  assert.equal(classifyStartOver({
+    ok: true,
+    id: "req-1",
+    body: { territories: [] },
+  }), "clear");
+  assert.equal(classifyStartOver({ ok: false, status: 404, code: "not_found", id: "req-1" }), "clear");
+  assert.equal(classifyStartOver({ ok: false, status: 0, code: "timeout", id: "req-1" }), "keep");
+  assert.equal(classifyStartOver({ ok: false, id: "req-1" }), "keep");
+  assert.equal(START_OVER_UNCONFIRMED, "Couldn't confirm. Try again.");
+  assert.equal(versionProbe({ territories: [{ id: "req-1", version: "2:1" }] }, "req-1").found, true);
 });
 
 test("undo bodies stay frozen and create or delete undo follows the capability flags", () => {
@@ -331,16 +352,21 @@ test("draw, transfer, and delete tap counts before and after", () => {
   assert.deepEqual({ taps: beforeTransfer.taps, keys: beforeTransfer.keys }, { taps: 6, keys: 6 });
   assert.deepEqual({ taps: beforeDelete.taps, keys: beforeDelete.keys }, { taps: 3, keys: 0 });
 
-  assert.equal(recentChipCommitsAssign(), true);
+  assert.equal(recentChipCommitsAssign(true), true);
+  assert.equal(recentChipCommitsAssign(false), false);
   assert.equal(resolvedTerritoryName("", 2), "Area 3");
-  const afterDraw = measureTaps("after", "draw-assign", { repInRecents: true });
+  const afterDraw = measureTaps("after", "draw-assign", { repInRecents: true, undo: true });
+  const selectThenAssign = measureTaps("after", "draw-assign", { repInRecents: true, undo: false });
+  assert.equal(selectThenAssign.taps, 5);
+  assert.equal(selectThenAssign.keys, 0);
+  assert.deepEqual(selectThenAssign.steps, ["New area", "First corner", "Opposite corner", "Recent rep", "Assign"]);
   const afterTransfer = measureTaps("after", "transfer");
   const afterDelete = measureTaps("after", "delete", { restore: true });
   const afterDeleteConfirm = measureTaps("after", "delete", { restore: false });
   assert.deepEqual({ taps: afterDraw.taps, keys: afterDraw.keys, steps: afterDraw.steps }, {
     taps: 4,
     keys: 0,
-    steps: drawAssignSteps(true).map((step) => step.label),
+    steps: drawAssignSteps(true, true).map((step) => step.label),
   });
   assert.deepEqual(afterTransfer.steps, transferTapSteps().map((step) => step.label));
   assert.equal(afterTransfer.taps, 3);
@@ -354,6 +380,12 @@ test("draw, transfer, and delete tap counts before and after", () => {
   assert.match(source, /recentChipCommitsAssign\(/);
   assert.match(source, /deleteNeedsConfirm\(/);
   assert.match(source, /onRecentRep/);
+  assert.match(source, /shouldLockAfterError\(e\) && pending\.current/);
+  assert.match(source, /lockedRequestDecision\(/);
+  assert.match(source, /function start\(\) \{\s*offlineRetry\.current\.abandon\(\)/);
+  assert.match(source, /function cancel\(\) \{\s*offlineRetry\.current\.abandon\(\)/);
+  assert.match(source, /function redraw\([^)]*\) \{\s*offlineRetry\.current\.abandon\(\)/);
+  assert.ok(source.split("stillSavingBanner()").length - 1 >= 4);
 });
 
 test("territory screens do not import Firestore or call fetch directly", () => {
@@ -376,4 +408,81 @@ test("territory screens do not import Firestore or call fetch directly", () => {
   }
   const knock = readFileSync(path.join(root, "app/utils/knockCount.ts"));
   assert.equal(createHash("sha256").update(knock).digest("hex"), "a00be3335708b5b54605b08f11bd37fb9fa5ada20e3c0cb428d57b58bf1dd226");
+});
+
+test("cancel after a sent request locks the form, and an abandoned offline save does not post", async () => {
+  assert.equal(shouldLockAfterError(Object.assign(new Error("slow"), { status: 0, code: "timeout", ambiguous: true })), true);
+  assert.equal(shouldLockAfterError(Object.assign(new Error("cancel"), { status: 0, code: "aborted", leftPhone: true })), true);
+  assert.equal(shouldLockAfterError(Object.assign(new Error("token"), { status: 0, code: "token-timeout" })), false);
+  assert.equal(shouldLockAfterError(Object.assign(new Error("offline"), { status: 0, code: "offline" })), false);
+  let posts = 0;
+  const retry = createOfflineRetry();
+  retry.arm(() => { posts += 1; });
+  retry.abandon();
+  assert.equal(retry.take(), null);
+  assert.equal(posts, 0);
+  const outer = new AbortController();
+  let released = false;
+  const hang = raceHang(outer.signal, new Promise((resolve) => {
+    outer.signal.addEventListener("abort", () => { released = true; });
+  }));
+  outer.abort();
+  await assert.rejects(hang, (error: { code?: string; leftPhone?: boolean }) => error.code === "aborted" && error.leftPhone === true);
+  assert.equal(released, true);
+});
+
+test("a locked save keeps its request id and a changed body does not send", () => {
+  const pending = { key: JSON.stringify({ action: "create", userId: "rep-a" }), requestId: "req-1" };
+  assert.equal(lockedRequestDecision(pending, true, pending.key), "send-same");
+  assert.equal(lockedRequestDecision(pending, true, JSON.stringify({ action: "create", userId: "rep-b" })), "blocked");
+  assert.equal(lockedRequestDecision(pending, false, "other"), "send-new");
+  const posts: string[] = [];
+  const changed = JSON.stringify({ action: "create", userId: "rep-b" });
+  if (lockedRequestDecision(pending, true, changed) !== "blocked") posts.push("new");
+  assert.deepEqual(posts, []);
+  assert.equal(lockedRequestDecision(null, false, changed), "send-new");
+});
+
+test("undo pages stop when scanned does not move, and the finish poll will not re-read the full list", async () => {
+  const body = { action: "undo-assignment", requestId: "22222222-2222-4222-8222-222222222222", id: "area-1", version: "1:1" };
+  let calls = 0;
+  await assert.rejects(postUntilDone(async () => {
+    calls += 1;
+    return { done: false, changed: calls, scanned: 4, id: "area-1", operationId: "op" };
+  }, body, "create", {
+    now: () => 0,
+    pageBudget: UNDO_PAGE_BUDGET,
+  }), /stopped advancing/);
+  assert.equal(calls, 2);
+  calls = 0;
+  await assert.rejects(postUntilDone(async () => {
+    calls += 1;
+    return { done: false, changed: calls, scanned: calls, id: "area-1", operationId: "op" };
+  }, body, "delete", { now: () => 0, pageBudget: UNDO_PAGE_BUDGET }), /stopped advancing/);
+  assert.equal(calls, UNDO_PAGE_BUDGET);
+  calls = 0;
+  await assert.rejects(postUntilDone(async () => {
+    calls += 1;
+    if (calls > 1) throw Object.assign(new Error("slow"), { status: 0, code: "timeout", ambiguous: true });
+    return { done: false, scanned: 1, changed: 1, id: "area-1", operationId: "op" };
+  }, body, "create", { now: () => 0 }), (error: { ambiguous?: boolean }) => error.ambiguous === true);
+  assert.equal(calls, 2);
+  calls = 0;
+  let clock = 0;
+  await assert.rejects(postUntilDone(async () => {
+    calls += 1;
+    clock = 70_000;
+    return { done: false, scanned: calls, changed: 1, id: "area-1", operationId: "op" };
+  }, body, "transfer", { now: () => clock, timeBudgetMs: 60_000 }), (error: { ambiguous?: boolean }) => error.ambiguous === true);
+  assert.equal(calls, 1);
+  assert.equal(versionReadPath("area 1"), "/api/territory-management?version=area%201");
+  assert.equal(isCheapVersionRead({ id: "area-1", version: "2:1", archived: false }), true);
+  assert.equal(isCheapVersionRead({ territories: [], version: "nope" }), false);
+  assert.equal(planFinishPoll({ elapsedMs: 0, fullListReads: 0, lastWasCheap: true }).action, "read");
+  const prod = planFinishPoll({ elapsedMs: 0, fullListReads: 0, lastWasCheap: false });
+  assert.equal(prod.action, "read");
+  if (prod.action === "read") assert.equal(prod.waitAfterMs, FINISH_PROD_POLL_MS);
+  assert.deepEqual(planFinishPoll({ elapsedMs: 0, fullListReads: FINISH_FULL_LIST_MAX, lastWasCheap: false }), { action: "stop" });
+  assert.equal(shouldDismissToast(10_000, 20_000, true), false);
+  assert.equal(toastLabel("create", "Elm Grove", "Sam Ruiz", 0, false), "Elm Grove assigned to Sam Ruiz");
 });

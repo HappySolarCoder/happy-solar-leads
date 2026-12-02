@@ -1965,12 +1965,13 @@ html[data-native] .raydar-mobile .rt-shell { height: var(--app-height); padding-
 .rt-rep-strip > button.is-selected .rt-rep-avatar { background:#fff; color:#304B5E; }
 .rt-rep-all { font-weight:650; }
 .rt-picker-proxy { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
-.rt-assign-bar { position:sticky; bottom:0; display:flex; flex-direction:column; gap:8px; padding-top:8px; padding-bottom:env(safe-area-inset-bottom); background:#FFFCF5; }
+.rt-assign-bar { position:sticky; bottom:0; z-index:2; display:flex; flex-direction:column; gap:8px; padding-top:8px; padding-bottom:env(safe-area-inset-bottom); background:#FFFCF5; }
 .rt-assign { min-height:52px; width:100%; }
 .rt-secondary { min-height:44px; background:#EBF1F5; color:#304B5E; border:1px solid #B3C9D8; border-radius:12px; }
 .rt-danger { background:#B3261E; color:#fff; border-color:#B3261E; min-height:48px; }
-.rt-still { display:flex; flex-direction:column; gap:8px; margin-top:8px; }
+.rt-still { display:flex; flex-direction:column; gap:8px; }
 .rt-still p { margin:0; font-size:15px; color:#304B5E; }
+.rt-still button { min-height:44px; }
 .rt-undo { position:absolute; z-index:80; left:50%; transform:translateX(-50%); bottom:calc(16px + env(safe-area-inset-bottom)); width:min(420px, calc(100% - 24px)); min-height:56px; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 8px 8px 16px; background:#304B5E; color:#fff; border-radius:16px; box-shadow:0 8px 24px #304b5e44; }
 .rt-undo p { margin:0; font-size:15px; line-height:1.3; }
 .rt-undo-actions { display:flex; gap:4px; flex:none; }

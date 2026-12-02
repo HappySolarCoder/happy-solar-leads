@@ -71,7 +71,8 @@ type Delivery =
   | { kind: "error"; error: unknown }
   | { kind: "response"; response: Response };
 
-const inflight = new Set<string>();
+const inflight = new Map<string, Promise<EmpowerOutcome>>();
+const waitingPayload = new Map<string, EmpowerBumpPayload>();
 
 /**
  * Call Scheduling Manager (tel:) is offered only after a confirmed office send.
@@ -133,6 +134,7 @@ export function memoryEmpowerStorage(): Pick<Storage, "getItem" | "setItem"> {
 
 export function resetEmpowerFlushForTests(): void {
   inflight.clear();
+  waitingPayload.clear();
 }
 
 function browserStorage(): Pick<Storage, "getItem" | "setItem"> | undefined {
@@ -456,16 +458,55 @@ function remember(
  * Timeout, a drop after send, and a 5xx other than 503 are ambiguous and are never retried.
  * 400 and 409 are terminal: shown once, not queued.
  */
+function sameBumpPayload(a: EmpowerBumpPayload, b: EmpowerBumpPayload) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** After an in-flight send settles, keep a newer payload without clobbering a terminal draft. */
+export async function keepWaitingBump(
+  latest: EmpowerBumpPayload,
+  settled: EmpowerOutcome,
+  deps: EmpowerSendDeps,
+): Promise<EmpowerOutcome> {
+  const storage = deps.storage ?? browserStorage();
+  const row = readDrafts(storage, deps.uid).find((item) => item.draftId === latest.draftId);
+  if (row && (row.state === "sent" || row.state === "ambiguous" || row.state === "rejected")) {
+    if (!sameBumpPayload(row.payload, latest)) {
+      const draftId = crypto.randomUUID();
+      upsert(storage, deps.uid, {
+        draftId,
+        state: "queued",
+        payload: { ...latest, draftId },
+        uid: deps.uid,
+      });
+    }
+    return settled;
+  }
+  upsert(storage, deps.uid, { draftId: latest.draftId, state: "queued", payload: latest, uid: deps.uid });
+  return { status: "queued", message: EMPOWER_QUEUED_MESSAGE, attempted: false };
+}
+
 export async function deliverEmpowerBump(
   payload: EmpowerBumpPayload,
   deps: EmpowerSendDeps,
 ): Promise<EmpowerOutcome> {
   if (!deps.uid) return signin(false);
   const lock = `${deps.uid}:${payload.draftId}`;
-  if (inflight.has(lock)) return { status: "queued", message: EMPOWER_QUEUED_MESSAGE, attempted: false };
-  inflight.add(lock);
+  const running = inflight.get(lock);
+  if (running) {
+    waitingPayload.set(lock, payload);
+    const settled = await running;
+    const latest = waitingPayload.get(lock);
+    if (!latest || !sameBumpPayload(latest, payload)) {
+      return { status: "queued", message: EMPOWER_QUEUED_MESSAGE, attempted: false };
+    }
+    waitingPayload.delete(lock);
+    return keepWaitingBump(latest, settled, deps);
+  }
+  const run = sendEmpowerBump(payload, deps);
+  inflight.set(lock, run);
   try {
-    return await sendEmpowerBump(payload, deps);
+    return await run;
   } finally {
     inflight.delete(lock);
   }

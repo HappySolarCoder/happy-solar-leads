@@ -9,6 +9,7 @@ import {
   insideTerritory,
   type ManagedTerritory,
 } from "@/app/utils/territoryManager";
+import { raceHang } from "../territoryTransport";
 
 const manager = {
   id: "demo-manager",
@@ -109,17 +110,33 @@ export default function TerritoryPreview() {
 
   const request: TerritoryRequest = async <T,>(
     body?: Record<string, unknown>,
-    options?: { version?: string },
+    options?: { version?: string; signal?: AbortSignal },
   ): Promise<T> => {
     if (body && hangRef.current) {
-      await new Promise<void>((resolve) => {
-        waiting.current.push(resolve);
+      let release = () => {};
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
       });
+      waiting.current.push(release);
+      try {
+        await raceHang(options?.signal, released);
+      } catch (error) {
+        waiting.current = waiting.current.filter((item) => item !== release);
+        throw error;
+      }
     }
     if (options?.version) {
       const id = options.version;
       const live = data.current.territories.find((area) => area.id === id);
       if (live) {
+        if (live.assignment && live.assignment.done === false) {
+          live.assignment = {
+            ...live.assignment,
+            done: true,
+            changed: live.leadCount || live.leadIds.length || 12,
+          };
+          live.version = `${live.version}-done`;
+        }
         return {
           id,
           version: live.version,

@@ -47,6 +47,14 @@ export function isAmbiguousTerritoryError(error: unknown) {
   return !!error && typeof error === "object" && (error as { ambiguous?: unknown }).ambiguous === true;
 }
 
+/** Lock the form when the server may already have the body. A token timeout or an offline pre-check has not left the phone. */
+export function shouldLockAfterError(error: unknown) {
+  if (isAmbiguousTerritoryError(error)) return true;
+  if (!error || typeof error !== "object") return false;
+  const code = (error as { code?: unknown }).code;
+  return code === "aborted" && (error as { leftPhone?: unknown }).leftPhone === true;
+}
+
 export async function readTerritoryToken(
   getToken: () => Promise<string | undefined>,
   ms = TERRITORY_TOKEN_TIMEOUT_MS,
@@ -94,6 +102,7 @@ export async function raceTerritorySend<T>(
   else outer?.addEventListener("abort", onOuter, { once: true });
 
   const started = now();
+  const alreadyAborted = options.signal?.aborted === true;
   let handle: unknown;
   let unlisten = () => {};
   try {
@@ -111,7 +120,10 @@ export async function raceTerritorySend<T>(
       handle = timers.setTimeout(timeout, ms);
       if (outer) {
         controller.signal.addEventListener("abort", () => {
-          if (outer.aborted) finish(() => reject(territoryFailure("aborted")));
+          if (!outer.aborted) return;
+          const error = territoryFailure("aborted");
+          if (!alreadyAborted) Object.assign(error, { leftPhone: true });
+          finish(() => reject(error));
         });
       }
       const onVisible = () => {
@@ -136,6 +148,10 @@ export async function raceTerritorySend<T>(
             finish(() => reject(territoryFailure("timeout", options.ambiguous === true)));
             return;
           }
+          if (controller.signal.aborted && outer?.aborted && !alreadyAborted) {
+            finish(() => reject(Object.assign(territoryFailure("aborted"), { leftPhone: true })));
+            return;
+          }
           finish(() => reject(error));
         },
       );
@@ -145,6 +161,24 @@ export async function raceTerritorySend<T>(
     outer?.removeEventListener("abort", onOuter);
     unlisten();
   }
+}
+
+/** Hang until the preview releases the save, or Cancel aborts it. */
+export function raceHang(signal: AbortSignal | undefined, released: Promise<void>): Promise<void> {
+  if (signal?.aborted) return Promise.reject(Object.assign(territoryFailure("aborted"), { leftPhone: true }));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      cleanup();
+      reject(Object.assign(territoryFailure("aborted"), { leftPhone: true }));
+    };
+    const onRelease = () => {
+      cleanup();
+      resolve();
+    };
+    const cleanup = () => signal?.removeEventListener("abort", onAbort);
+    signal?.addEventListener("abort", onAbort);
+    released.then(onRelease, onAbort);
+  });
 }
 
 export function assertOnlineForSave(online: () => boolean = isDeviceOnline) {

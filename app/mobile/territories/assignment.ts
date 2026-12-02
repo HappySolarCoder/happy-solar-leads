@@ -36,9 +36,11 @@ export function needsTransferResume(result: { done?: boolean; resumeRequired?: b
   return result.done === false && result.resumeRequired === true && !!result.operationId;
 }
 
-export async function continueAssignment(request: Request, initial: AssignmentResult, onProgress: (result: AssignmentResult) => void) {
+export async function continueAssignment(request: Request, initial: AssignmentResult & { resumeRequired?: boolean }, onProgress: (result: AssignmentResult) => void) {
     let result = initial;
-    while (!result.done) {
+    const continues = (page: AssignmentResult & { resumeRequired?: boolean }) =>
+      page.resumeRequired != null ? needsTransferResume(page) : page.done === false;
+    while (continues(result)) {
         const scanned = result.scanned;
         onProgress(result);
         result = await request<AssignmentResult>({ action: 'continue-assignment', id: result.id, operationId: result.operationId });
