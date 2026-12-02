@@ -9,6 +9,7 @@
     "lint": "eslint",
     "test": "playwright test",
     "test:rules": "firebase emulators:exec --only firestore --project demo-happy-solar \"tsx --test tests/firestore-rules.test.ts\"",
+    "test:territory-requests": "firebase emulators:exec --only firestore --project demo-happy-solar \"tsx --test tests/territory-requests-rules.test.ts tests/territory-requests.test.ts\"",
     "test:report": "playwright show-report",
     "setup-test": "node scripts/reset-data.js; node scripts/generate-test-users.js; node scripts/generate-test-leads.js",
     "test-assign": "node scripts/test-autoassign.js",
