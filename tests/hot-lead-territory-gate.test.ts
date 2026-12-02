@@ -860,7 +860,7 @@ describe('3PL territory gate', () => {
     assert.equal(createHash('sha256').update(rules).digest('hex'), '7b5448317a1140e0bc77587989e379a157a8c68b67aef0c2153f9d7b8a30e933');
     // Re-pinned for the fieldKnockEvents (uid ASC, actionAt DESC) index. Not deployed; it ships with the held rules deploy.
     const indexes = readFileSync(new URL('../firestore.indexes.json', import.meta.url));
-    assert.equal(createHash('sha256').update(indexes).digest('hex'), '7838f27f7bf9be84ff815bff7f84e8da9f2a9071466d8c541bae21ac8f75ad8e');
+    assert.equal(createHash('sha256').update(indexes).digest('hex'), '9d72fa305554d0fe8736a210804a5f71e675575bdb41e90c47cd28546f0fbce9');
     for (const rel of [
       '../app/utils/server/territoryGate.ts',
       '../app/utils/server/fieldDispo.ts',

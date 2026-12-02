@@ -815,7 +815,9 @@ async function open(projectId: string, rules: string): Promise<RulesTestEnvironm
 }
 
 describe('firestore rules', { concurrency: 1 }, () => {
-  it('matches the tightened matrix and never allows what the deployed rules deny', async () => {
+  // The matrix asserts main's tightened ruleset (live + #171 + #187 + more). It does not apply to firestore.rules.release,
+  // which is covered by release-rules.test.ts plus the RULES_FILE runs of the two territory rules tests.
+  it('matches the tightened matrix and never allows what the deployed rules deny', { skip: process.env.RULES_FILE ? 'RULES_FILE set: the matrix asserts main\'s rules, not the release candidate' : false }, async () => {
     const deployed = await open('demo-rules-deployed', DEPLOYED);
     const tight = await open('demo-rules-tight', TIGHT);
     const deployedClients = new Map<string, Firestore>();
