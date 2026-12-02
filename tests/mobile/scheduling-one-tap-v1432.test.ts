@@ -212,18 +212,19 @@ test("a validation failure saves nothing and sends nothing", async () => {
   await env.unmount();
 });
 
-test("tel href is E.164, hides on an undialable number, and falls back only when blank", () => {
+test("tel href is E.164, hides on an undialable or blank number (fallback switch is off)", () => {
   assert.equal(schedulingManagerE164("(555) 010-0123"), "+15550100123");
   assert.equal(schedulingManagerE164("1 555 010 0123"), "+15550100123");
   assert.equal(schedulingManagerE164("+44 20 7946 0958"), "+442079460958");
   assert.equal(schedulingManagerE164("555-0100"), null);
   assert.equal(schedulingManagerE164("555 010 0123 ext 2"), null);
   assert.equal(schedulingManagerTelHref("(555) 010-0123", "(716) 272-9889"), "tel:+15550100123");
-  assert.equal(schedulingManagerTelHref("", "(716) 272-9889"), "tel:+17162729889");
-  assert.equal(schedulingManagerTelHref(undefined, "(716) 272-9889"), "tel:+17162729889");
+  assert.equal(schedulingManagerTelHref("", "(716) 272-9889"), "tel:+17162729889", "explicit fallback still works (switch on)");
+  assert.equal(schedulingManagerTelHref(""), null, "switch is off: blank hides the button");
+  assert.equal(schedulingManagerTelHref(undefined), null);
   assert.equal(schedulingManagerTelHref("555-0100", "(716) 272-9889"), null, "never dials a different number than the one set");
   assert.equal(schedulingManagerTelHref("", ""), null);
-  assert.match(SCHEDULING_MANAGER_NO_NUMBER_NOTE, /isn't set up/);
+  assert.equal(SCHEDULING_MANAGER_NO_NUMBER_NOTE, "Scheduling Manager number not set, ask an admin.");
 });
 
 test.after(() => { globalThis.fetch = realFetch; });

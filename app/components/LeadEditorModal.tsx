@@ -73,8 +73,8 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
   const [now, setNow] = useState(0);
   const sendingRef = useRef(false);
   // Cached before the call tap. Reading this during the click must not await.
-  // Empty until admin settings load or are denied. schedulingManagerTelHref falls back then.
-  const [schedulingManagerPhone, setSchedulingManagerPhone] = useState('');
+  // null while loading; '' when unset or denied. No fallback number: unset hides the Call button.
+  const [schedulingManagerPhone, setSchedulingManagerPhone] = useState<string | null>(null);
   // The form as last saved by Send Info. A retry of an unchanged form does not save again.
   const savedFormRef = useRef<string | null>(null);
   const accountId = signedInRep?.id || auth?.currentUser?.uid || '';
@@ -92,10 +92,10 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
     async function loadSchedulingManagerPhone() {
       try {
         const settings = await getAdminSettingsAsync();
-        const phone = settings?.schedulingManagerPhone?.trim();
-        if (!cancelled && phone) setSchedulingManagerPhone(phone);
+        if (!cancelled) setSchedulingManagerPhone(settings?.schedulingManagerPhone?.trim() || '');
       } catch {
-        // Denied or offline: the call link uses the fallback number. Do not disable Send.
+        // Denied or offline: no number is known, so the Call button stays hidden. Do not disable Send.
+        if (!cancelled) setSchedulingManagerPhone('');
       }
     }
 
@@ -321,7 +321,7 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
   };
 
   // Null when the configured number cannot be dialed. The link is hidden then.
-  const schedulingManagerTel = schedulingManagerTelHref(schedulingManagerPhone);
+  const schedulingManagerTel = schedulingManagerPhone === null ? null : schedulingManagerTelHref(schedulingManagerPhone);
 
   return (
     <>
@@ -549,7 +549,7 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
                     <Phone className="w-5 h-5" />
                     Call Scheduling Manager
                   </a>
-                ) : (
+                ) : schedulingManagerPhone === null ? null : (
                   <p role="status" className="text-sm text-center text-[#4A5568]">
                     {SCHEDULING_MANAGER_NO_NUMBER_NOTE}
                   </p>

@@ -10,6 +10,7 @@ import {
 import { bandChoices, type EmpowerBumpPayload } from "../../app/empower/bumpLogic";
 import {
   FALLBACK_SCHEDULING_MANAGER_PHONE,
+  SCHEDULING_MANAGER_FALLBACK_ENABLED,
   schedulingManagerTelDigits,
 } from "../../app/utils/schedulingManagerTel";
 
@@ -105,14 +106,16 @@ test("LeadDetail shows the existing tel: Scheduling Manager button only after a 
 });
 
 test("the post-bump call button reuses the existing tel: number and does not invent one or use App.openUrl", () => {
+  // The shared helper keeps the historical number behind ONE switch, which is off: a blank setting hides the button.
   assert.equal(FALLBACK_SCHEDULING_MANAGER_PHONE, "(716) 272-9889");
+  assert.equal(SCHEDULING_MANAGER_FALLBACK_ENABLED, false);
+  assert.equal(schedulingManagerTelDigits(""), "");
   assert.equal(schedulingManagerTelDigits(FALLBACK_SCHEDULING_MANAGER_PHONE), "7162729889");
 
   const button = read("app/components/SchedulingManagerCallButton.tsx");
-  assert.match(button, /FALLBACK_SCHEDULING_MANAGER_PHONE/);
-  assert.match(button, /schedulingManagerTelDigits/);
+  assert.match(button, /SCHEDULING_MANAGER_NO_NUMBER_NOTE/);
+  assert.match(button, /schedulingManagerTelHref\(phone\)/);
   assert.match(button, /getAdminSettingsAsync/);
-  assert.match(button, /const href = `tel:\$\{schedulingManagerTelDigits\(phone\)\}`/);
   assert.match(button, /href=\{href\}/);
   assert.match(button, /Native tel: keeps the iOS\/Android user gesture|plain href keeps the iOS\/Android user gesture/);
   assert.doesNotMatch(button, /from ['"]@capacitor\/app['"]|App\.openUrl\(/);
