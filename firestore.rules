@@ -473,13 +473,20 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/territories/$(territoryId)).data.userId == uid();
     }
 
+    // unchangedOrMissing() reads a deleted field as unchanged, so a full setDoc without claimedBy, assignedTo or
+    // territoryId used to wipe another rep's claim or orphan the lead. For an owner edit these fields must keep the
+    // same presence and value; a rep may still drop their own claim. (No diff(): it costs far more of the 1000 budget.)
+    function sameField(f) {
+      return (f in request.resource.data) ? (f in resource.data && request.resource.data[f] == resource.data[f]) : !(f in resource.data);
+    }
+
     // Approved owners, including the demo, may edit a lead they already own
     // without changing claim, assignment, or territory.
     function ownerLeadUpdate() {
       return (leadIsClaimedByMe() || leadIsAssignedToMe() || leadIsManualByMe())
-        && unchangedOrMissing("claimedBy")
-        && unchangedOrMissing("assignedTo")
-        && unchangedOrMissing("territoryId")
+        && (sameField("claimedBy") || (!('claimedBy' in request.resource.data) && resource.data.claimedBy == uid()))
+        && sameField("assignedTo")
+        && sameField("territoryId")
         && approvedActive()
         && ownerGpsOk();
     }

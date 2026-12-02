@@ -79,19 +79,21 @@ describe('territory + lead-ownership rules', { concurrency: 1 }, () => {
     });
   });
 
-  it('BUG-A01: a manager using the web Lead Management "draw territory + assign" flow is denied at every step', async () => {
+  // A-01 / A-10 resolution. The original BUG-A01 asserted that the rules ALLOW a manager to list territories, addDoc a
+  // territory and setDoc leads with assignedTo straight from the browser. Allowing that would let any manager write any
+  // team's territories and reassign any pin with no polygon validation, overlap check, team scope or eligibility filter
+  // (the exact gaps A-10 reports). The fix is the opposite: the web client no longer writes them at all and uses
+  // /api/territory-management, which is team-scoped for managers (see the "A-01" flow test in territory-server.emu.test.ts).
+  // So the rules must keep DENYING these direct writes, and this test pins that.
+  it('A-01: managers do the territory flow through the API; the browser still cannot write territories or lead ownership directly', async () => {
     await seed();
     const m = db('mgr');
     const steps = {
-      // getTerritoriesAsync(): query(collection('territories'), orderBy('createdAt','desc'))
       loadTerritories: await outcome(m.collection('territories').orderBy('createdAt', 'desc').get()),
-      // saveTerritory(): addDoc
       saveTerritory: await outcome(m.collection('territories').add({ userId: 'setter', polygon: POLY, leadIds: ['L2'], createdAt: new Date().toISOString(), createdBy: 'mgr' })),
-      // saveLeadAsync(): setDoc full overwrite with assignedTo
       assignLead: await outcome(m.collection('leads').doc('L2').set({ lat: 40.002, lng: -82.995, status: 'assigned', name: 'B', assignedTo: 'setter' })),
     };
-    assert.deepEqual(steps, { loadTerritories: 'allow', saveTerritory: 'allow', assignLead: 'allow' },
-      'canSeeAllLeads(manager) lets managers open /lead-management, but rules deny the territory flow');
+    assert.deepEqual(steps, { loadTerritories: 'deny', saveTerritory: 'deny', assignLead: 'deny' });
   });
 
   it('admin can write ANY territory doc directly (no polygon validation, no overlap check, no team scope): server checks are bypassable', async () => {
@@ -137,10 +139,18 @@ describe('territory + lead-ownership rules', { concurrency: 1 }, () => {
     assert.deepEqual(r, { dropOtherRepsClaim: 'deny', dropOwnAssignmentAndTerritory: 'deny' });
   });
 
-  it('BUG-A07: stale territoryId left by the web reassign path keeps the OLD territory owner\'s knock rights on a lead now assigned to someone else', async () => {
+  // A-07 resolution. The original BUG-A07 asserted that a territory owner may NOT knock a pin assigned to someone else.
+  // That contradicts the intended, matrix-tested dual-owner rule in tests/firestore-rules.test.ts (a territory owner may
+  // knock a pin in their territory that is assigned to a closer), and a rules-only check cannot tell a stale territoryId
+  // from a deliberate one. The defect is the stale data: web reassign spread the old territoryId. Reassignment now clears
+  // or restamps it (app/utils/leadOwnership.ts, covered by tests/territory-qa/lead-ownership-patch.test.ts). This test
+  // documents the rules behavior that remains, so a future rules change cannot silently widen it.
+  it('A-07: a territory owner keeps knock rights on a pin in their territory even if assigned to another rep, so reassignment must clear territoryId', async () => {
     await seed();
-    // L4: assignedTo setter2, but territoryId still points to setter's territory (web saveLeadAsync spread).
     const knock = await outcome(db('setter').collection('leads').doc('L4').update({ status: 'not-home', dispositionedAt: new Date() }));
-    assert.equal(knock, 'deny', 'setter (old territory owner) can still disposition a lead reassigned to setter2');
+    assert.equal(knock, 'allow', 'documents the dual-owner rule: stale territoryId on a reassigned pin is a data problem, fixed where assignment is written');
+    // After a reassignment that clears territoryId (what the app now writes), the old owner loses the right.
+    await env.withSecurityRulesDisabled(async (ctx) => { await ctx.firestore().collection('leads').doc('L4').update({ territoryId: null }); });
+    assert.equal(await outcome(db('setter').collection('leads').doc('L4').update({ status: 'not-home', dispositionedAt: new Date() })), 'deny');
   });
 });
