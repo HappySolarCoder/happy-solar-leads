@@ -29,6 +29,28 @@ export async function enqueueTerritoryAssignment(id:string, operationId:string, 
   });
   if(!response.ok && response.status!==409)throw Error(`Assignment queue temporarily unavailable (${response.status}). Use Retry background assignment.`);
 }
+/** Who may run a stalled job: the manager who started it, then the manager who last pressed Retry, then any active admin. */
+async function workerActor(deps: { db: typeof adminDb; auth: typeof adminAuth }, op: { actorId: string; retryActorId?: string }) {
+  const db = deps.db();
+  const tried = new Set<string>();
+  const check = async (uid: string | undefined) => {
+    if (!uid || tried.has(uid)) return null;
+    tried.add(uid);
+    const doc = await db.collection('users').doc(uid).get();
+    if (!doc.exists) return null;
+    const actor = { ...doc.data(), id: doc.id } as TerritoryMember;
+    const account = await deps.auth().getUser(uid).catch(() => null);
+    return account && !account.disabled && mayManageTerritories(actor) ? actor : null;
+  };
+  const first = (await check(op.actorId)) || (await check(op.retryActorId));
+  if (first) return first;
+  const admins = await db.collection('users').where('role', '==', 'admin').limit(10).get();
+  for (const doc of admins.docs) {
+    const found = await check(doc.id);
+    if (found) return found;
+  }
+  return null;
+}
 export async function runTerritoryAssignment(body:{id:string;operationId:string}, deps={db:adminDb,auth:adminAuth,enqueue:enqueueTerritoryAssignment}) {
   if(!validTerritoryId(body.id)||!validTerritoryId(body.operationId))throw Object.assign(Error('Invalid assignment.'),{status:400});
   const db=deps.db(), ref=db.collection('territories').doc(body.id);
@@ -37,10 +59,12 @@ export async function runTerritoryAssignment(body:{id:string;operationId:string}
   for(let page=0;page<10 && Date.now()-started<35000;page++) {
     const data=(await ref.get()).data(), op=data?.assignment;
     if(!data || data.archived || !op || op.id!==body.operationId || op.done)return;
-    const account=await deps.auth().getUser(op.actorId);
-    const actorDoc=await db.collection('users').doc(op.actorId).get();
-    const actor={...actorDoc.data(),id:actorDoc.id} as TerritoryMember;
-    if(account.disabled || !mayManageTerritories(actor))throw Object.assign(Error('Assignment manager permissions changed.'),{status:403});
+    const actor=await workerActor(deps,op);
+    if(!actor) {
+      // Nobody can finish this job. Say so on the territory and stop: throwing made Cloud Tasks retry forever.
+      await ref.update({'assignment.blocked':'no-authorized-manager',updatedAt:new Date().toISOString()});
+      return;
+    }
     await territoryV2(db,actor,{action:'continue-assignment',...body});
   }
   // Read the committed cursor. A task retried after a lost acknowledgement safely

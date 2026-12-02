@@ -141,6 +141,14 @@ export function createTerritoryHandlers(dependencies: {
           const owner=member(await db.collection('users').doc(data.userId).get());
           if (!inManagerTeam(actor,target) || !inManagerTeam(actor,owner)) fail('This territory belongs to another team.',403);
           result={id:body.id,operationId:data.assignment.id,changed:data.assignment.changed,done:data.assignment.done};
+          // The retrying manager takes the job over: the worker used to run only as the manager who started it, so a
+          // manager who was deactivated or demoted left the job unfinishable. Scope was checked just above.
+          if (!data.assignment.done) await db.runTransaction(async (tx) => {
+            const ref = db.collection('territories').doc(body.id);
+            const fresh = (await tx.get(ref)).data();
+            if (!fresh?.assignment || fresh.assignment.id !== data.assignment.id || fresh.assignment.done) return;
+            tx.update(ref, { 'assignment.retryActorId': actor.id, 'assignment.blocked': null, updatedAt: new Date().toISOString() });
+          });
         }
         let queueError='';
         if (!result.done) {
