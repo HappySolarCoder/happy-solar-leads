@@ -13,6 +13,7 @@ import { Disposition, getDispositionsAsync, isKnockStatus } from '@/app/utils/di
 import AddLeadModal from './AddLeadModal';
 import { getTerritoriesAsync } from '@/app/utils/territories';
 import { findLeadTerritory } from '@/app/utils/territoryAssignment';
+import { attachFreehandDraw, type DrawElement } from '@/app/utils/freehandDraw';
 import { formatTimeEST } from '@/app/utils/timezone';
 import { colorForTerritory, shouldRenderTerritoryOverlay, type TeamAreaMember } from '@/app/utils/teamAreas';
 import { isProximityRequired, PROXIMITY_MAX_DISTANCE_METERS } from '@/app/utils/proximityEnforcement';
@@ -778,142 +779,64 @@ export default function LeadMap({
       if (map.boxZoom) map.boxZoom.disable();
       if (map.keyboard) map.keyboard.disable();
       
-      // Disable default click behavior on map
-      map.off('click');
-      map.off('dblclick');
-      
       // Change cursor to crosshair
       if (mapRef.current) {
         mapRef.current.style.cursor = 'crosshair';
       }
-      
-      console.log('[LeadMap] Territory mode enabled - map interactions disabled');
 
-      // Territory mode: freeform drawing (click and drag)
-      let drawingPoints: L.LatLng[] = [];
-      let tempPolygon: L.Polygon | null = null;
-      let isDrawing = false;
-
-      const handleMouseDown = (e: L.LeafletMouseEvent) => {
-        e.originalEvent.preventDefault();
-        e.originalEvent.stopPropagation();
-        
-        isDrawing = true;
-        drawingPoints = [e.latlng];
-        
-        // Create initial polygon
-        if (tempPolygon) {
-          tempPolygon.remove();
-        }
-        
-        console.log('[LeadMap] Started drawing at:', e.latlng);
+      // Territory mode: freeform drawing on pointer events (B-02), so a finger draws as well as a mouse.
+      // The map's own click handlers are left alone (B-03); dragging/double-click zoom are disabled above.
+      let tempPolygon: L.Polygon | L.Polyline | null = null;
+      const container = map.getContainer();
+      const showHint = (text: string) => {
+        const hint = document.createElement('div');
+        hint.textContent = text;
+        hint.setAttribute('role', 'status');
+        hint.style.cssText = 'position:absolute;left:50%;bottom:24px;transform:translateX(-50%);background:#111827;color:#fff;padding:10px 14px;border-radius:10px;z-index:1200;font:500 14px system-ui;pointer-events:none';
+        container.appendChild(hint);
+        setTimeout(() => hint.remove(), 2500);
       };
-
-      const handleMouseMove = (e: L.LeafletMouseEvent) => {
-        if (!isDrawing) return;
-        
-        e.originalEvent.preventDefault();
-        e.originalEvent.stopPropagation();
-        
-        // Add point every few pixels to smooth the line
-        const lastPoint = drawingPoints[drawingPoints.length - 1];
-        const distance = map.distance(lastPoint, e.latlng);
-        
-        // Only add point if moved enough (prevents too many points)
-        if (distance > 10) {
-          drawingPoints.push(e.latlng);
-          
-          // Update polygon
-          if (tempPolygon) {
-            tempPolygon.remove();
-          }
-          
-          if (drawingPoints.length >= 3) {
-            tempPolygon = L.polygon(drawingPoints, {
-              color: '#8b5cf6',
-              fillColor: '#8b5cf6',
-              fillOpacity: 0.2,
-              weight: 3,
-            }).addTo(map);
-          } else if (drawingPoints.length >= 2) {
-            // Show line while drawing
-            const line = L.polyline(drawingPoints, {
-              color: '#8b5cf6',
-              weight: 3,
-            }).addTo(map);
-            tempPolygon = line as any;
-          }
-          
-          console.log('[LeadMap] Drawing - points:', drawingPoints.length);
-        }
+      const draw = (points: L.LatLng[], final: boolean) => {
+        if (tempPolygon) tempPolygon.remove();
+        tempPolygon = points.length >= 3
+          ? L.polygon(points, { color: '#8b5cf6', fillColor: '#8b5cf6', fillOpacity: final ? 0.3 : 0.2, weight: 3 }).addTo(map)
+          : L.polyline(points, { color: '#8b5cf6', weight: 3 }).addTo(map);
       };
-
-      const handleMouseUp = (e: L.LeafletMouseEvent) => {
-        if (!isDrawing) return;
-        
-        e.originalEvent.preventDefault();
-        e.originalEvent.stopPropagation();
-        
-        isDrawing = false;
-        
-        console.log('[LeadMap] Finished drawing - points:', drawingPoints.length);
-        
-        if (drawingPoints.length < 3) {
-          // Not enough points, clear and alert
+      const detach = attachFreehandDraw<L.LatLng>({
+        element: container as unknown as DrawElement,
+        toPoint: (e) => map.mouseEventToLatLng(e as unknown as MouseEvent),
+        distance: (a, b) => map.distance(a, b),
+        onUpdate: (points) => draw(points, false),
+        onTooSmall: () => {
           if (tempPolygon) tempPolygon.remove();
-          drawingPoints = [];
           tempPolygon = null;
-          alert('Draw a larger area (move your mouse while clicking)');
-          return;
-        }
-
-        // Close the polygon
-        drawingPoints.push(drawingPoints[0]);
-        
-        // Redraw final polygon
-        if (tempPolygon) {
-          tempPolygon.remove();
-        }
-        tempPolygon = L.polygon(drawingPoints, {
-          color: '#8b5cf6',
-          fillColor: '#8b5cf6',
-          fillOpacity: 0.3,
-          weight: 3,
-        }).addTo(map);
-
-        // Find leads within polygon
-        const polygon = L.polygon(drawingPoints);
-        const leadsInside = leads.filter(lead => {
-          if (!lead.lat || !lead.lng) return false;
-          const point = L.latLng(lead.lat, lead.lng);
-          return polygon.getBounds().contains(point) && isPointInPolygon(point, drawingPoints);
-        });
-
-        console.log('[LeadMap] Leads found in territory:', leadsInside.length);
-
-        // Call callback with lead IDs and polygon coordinates
-        if (onTerritoryDrawn) {
-          const polygonCoords: [number, number][] = drawingPoints.map(p => [p.lat, p.lng]);
-          onTerritoryDrawn(leadsInside.map(l => l.id), polygonCoords);
-        }
-
-        // Clean up after delay so user can see the result
-        setTimeout(() => {
-          if (tempPolygon) tempPolygon.remove();
-          drawingPoints = [];
-          tempPolygon = null;
-        }, 500);
-      };
-
-      map.on('mousedown', handleMouseDown);
-      map.on('mousemove', handleMouseMove);
-      map.on('mouseup', handleMouseUp);
+          showHint('Draw a larger area: keep your finger down and trace around it.');
+        },
+        onFinish: (stroke) => {
+          // Close the polygon
+          const drawingPoints = [...stroke, stroke[0]];
+          draw(drawingPoints, true);
+          const polygon = L.polygon(drawingPoints);
+          const leadsInside = leads.filter(lead => {
+            if (!lead.lat || !lead.lng) return false;
+            const point = L.latLng(lead.lat, lead.lng);
+            return polygon.getBounds().contains(point) && isPointInPolygon(point, drawingPoints);
+          });
+          if (onTerritoryDrawn) {
+            const polygonCoords: [number, number][] = drawingPoints.map(p => [p.lat, p.lng]);
+            onTerritoryDrawn(leadsInside.map(l => l.id), polygonCoords);
+          }
+          // Clean up after delay so user can see the result
+          setTimeout(() => {
+            if (tempPolygon) tempPolygon.remove();
+            tempPolygon = null;
+          }, 500);
+        },
+      });
 
       return () => {
-        map.off('mousedown', handleMouseDown);
-        map.off('mousemove', handleMouseMove);
-        map.off('mouseup', handleMouseUp);
-        
+        detach();
+
         // Re-enable ALL map controls
         if (map.dragging) map.dragging.enable();
         if (map.touchZoom) map.touchZoom.enable();
