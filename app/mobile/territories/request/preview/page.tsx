@@ -18,6 +18,7 @@ export default function RequestTerritoryPreview() {
   const api = useMemo<RequesterApi>(() => {
     const store = store0.current;
     return {
+      uid: "preview",
       async create(input) {
         if (!store.list.some((r) => r.id === input.id))
           store.list = [{ id: input.id, name: input.name, note: input.note, polygon: input.polygon, status: "pending", createdAt: new Date().toISOString(), denyReason: "", territoryId: null }, ...store.list];

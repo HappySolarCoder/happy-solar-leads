@@ -11,7 +11,7 @@ import {
 const read = (p: string) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 const square = (d = 0.01) => [{ lat: 43, lng: -77 }, { lat: 43 + d, lng: -77 }, { lat: 43 + d, lng: -77 + d }, { lat: 43, lng: -77 + d }];
 
-describe('request payload the app writes (must satisfy firestore.rules territoryRequests create)', () => {
+describe('request fields the server builds (the app never writes the document itself)', () => {
   it('has exactly the keys the rules allow, pending, and nothing server-owned', () => {
     const doc = buildRequestFields({ requesterUid: 'u1', requesterName: 'Riley', name: '  Maple  ', note: ' hi ', polygon: square() });
     assert.deepEqual(Object.keys(doc).sort(), ['name', 'note', 'polygon', 'requesterName', 'requesterUid', 'status']);
@@ -55,11 +55,22 @@ describe('where the entry points live', () => {
     assert.match(read('app/mobile/territories/requests/model.ts'), /\/api\/territory-requests\?status=pending&limit=50/);
     assert.match(read('app/mobile/territories/requests/RequestReviewScreen.tsx'), /setError\(e instanceof Error/);
   });
-  it('requesters write straight to their own document with a server timestamp and a reusable id', () => {
+  it('requesters create through POST /api/territory-requests, never straight to Firestore (client create is denied in rules)', () => {
     const model = read('app/mobile/territories/requests/model.ts');
-    assert.match(model, /setDoc\(ref, \{ \.\.\.fields, createdAt: serverTimestamp\(\) \}\)/);
+    assert.match(model, /createRequestOnServer\(input, \{ token \}\)/);
+    assert.doesNotMatch(model, /setDoc|addDoc|updateDoc|deleteDoc|serverTimestamp/);
     assert.match(model, /limit\(MY_REQUESTS_LIMIT\)/);
     assert.match(model, /where\("requesterUid", "==", user\.id\)/);
-    assert.doesNotMatch(model, /updateDoc|deleteDoc/);
+  });
+  it('the screen has no "Pull to retry" text; the list error has a Try again control', () => {
+    const screen = read('app/mobile/territories/requests/RequestTerritoryScreen.tsx');
+    assert.doesNotMatch(screen, /Pull to retry/i);
+    assert.match(screen, /Try again/);
+    assert.doesNotMatch(screen, /permission-denied/);
+  });
+  it('the screen checks offline before sending and saves the attempt before the request goes out', () => {
+    const screen = read('app/mobile/territories/requests/RequestTerritoryScreen.tsx');
+    assert.ok(screen.indexOf('navigator.onLine === false') < screen.indexOf('beginAttempt('));
+    assert.ok(screen.indexOf('beginAttempt(') < screen.indexOf('await api.create('));
   });
 });

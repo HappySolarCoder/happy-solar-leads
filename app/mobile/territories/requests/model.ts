@@ -1,24 +1,8 @@
-import {
-  collection,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  orderBy,
-  query,
-  serverTimestamp,
-  setDoc,
-  where,
-  type Firestore,
-} from "firebase/firestore";
+import { collection, getDocs, limit, orderBy, query, where, type Firestore } from "firebase/firestore";
 import type { TerritoryPoint } from "@/app/types/territory";
 import { apiFetch } from "@/app/utils/apiFetch";
-import {
-  TERRITORY_REQUESTS,
-  buildRequestFields,
-  requesterStatus,
-  type RequesterStatus,
-} from "@/app/utils/territoryRequests";
+import { TERRITORY_REQUESTS, requesterStatus, type RequesterStatus } from "@/app/utils/territoryRequests";
+import { createRequestOnServer } from "./requestSend";
 
 export type RequestRecord = {
   id: string;
@@ -42,6 +26,8 @@ export type ApproveResult = { done: boolean; changed: number; replayed?: boolean
 export type RequesterApi = {
   /** `id` is the document id. Reusing it on a retry can never create a second request. */
   create(input: { id: string; name: string; note: string; polygon: TerritoryPoint[] }): Promise<void>;
+  /** Whose unfinished attempt is remembered on this phone. */
+  uid: string;
   listMine(): Promise<RequestRecord[]>;
 };
 export type AdminApi = {
@@ -50,25 +36,21 @@ export type AdminApi = {
   deny(id: string, reason: string): Promise<void>;
 };
 
+export type TokenSource = () => Promise<string | undefined>;
+
 const MY_REQUESTS_LIMIT = 20;
 const iso = (v: unknown) => {
   const t = v as { toDate?: () => Date } | null;
   return t && typeof t.toDate === "function" ? t.toDate().toISOString() : null;
 };
 
-export function firestoreRequesterApi(db: Firestore, user: { id: string; name: string }): RequesterApi {
+export function firestoreRequesterApi(db: Firestore, user: { id: string }, token: TokenSource): RequesterApi {
   return {
-    async create({ id, name, note, polygon }) {
-      const fields = buildRequestFields({ requesterUid: user.id, requesterName: user.name, name, note, polygon });
-      const ref = doc(db, TERRITORY_REQUESTS, id);
-      try {
-        await setDoc(ref, { ...fields, createdAt: serverTimestamp() });
-      } catch (error) {
-        // A retry after a lost acknowledgement: the first write landed, so this is a success, not a duplicate.
-        const existing = await getDoc(ref).catch(() => null);
-        if (existing?.exists()) return;
-        throw error;
-      }
+    uid: user.id,
+    // Create goes through the server (cap of 3 open, name from the profile, test/demo refused, whole polygon checked).
+    // The rules deny a client create, so this app never writes the request document itself.
+    async create(input) {
+      await createRequestOnServer(input, { token });
     },
     async listMine() {
       const snap = await getDocs(
@@ -95,8 +77,6 @@ export function firestoreRequesterApi(db: Firestore, user: { id: string; name: s
     },
   };
 }
-
-export type TokenSource = () => Promise<string | undefined>;
 
 async function call<T>(token: TokenSource, path: string, body?: unknown): Promise<T> {
   const t = await token();

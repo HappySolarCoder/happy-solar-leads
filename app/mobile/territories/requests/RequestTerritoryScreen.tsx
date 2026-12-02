@@ -10,6 +10,7 @@ import PlaceSearch, { type Place } from "../PlaceSearch";
 import TerritorySheet from "../TerritorySheet";
 import { rectangleCorners, type DrawingTool } from "../drawing";
 import type { RequestRecord, RequesterApi } from "./model";
+import { RequestSendError, beginAttempt, clearAttempt, defaultStore, isDefinitive, loadAttempt, requestErrorMessage } from "./requestSend";
 
 const TerritoryMap = dynamic(() => import("../TerritoryMap"), {
   ssr: false,
@@ -43,27 +44,41 @@ export default function RequestTerritoryScreen({
   const [listError, setListError] = useState("");
   const [selected, setSelected] = useState("");
   const [place, setPlace] = useState<Place | null>(null);
-  // One id per drawn area: a retry after a lost reply reuses it and cannot create a second request.
-  const attempt = useRef<{ key: string; id: string } | null>(null);
+  // One id per drawn area, saved on the phone BEFORE the request goes out: a retry after a lost reply, a timeout, or
+  // closing and reopening this screen reuses it and cannot create a second request.
   const lock = useRef(false);
+  const store = useRef(defaultStore());
 
   const refresh = useCallback(async () => {
     try {
       setMine(await api.listMine());
       setListError("");
     } catch {
-      setListError("Your requests could not be loaded. Pull to retry in a moment.");
+      setListError("Your requests could not be loaded.");
     }
   }, [api]);
   useEffect(() => {
-    const first = setTimeout(() => void refresh(), 0);
+    const first = setTimeout(() => {
+      void refresh();
+      // A send that never got an answer last time: put the area back in the form. Tapping send reuses the saved id.
+      const saved = loadAttempt(store.current, api.uid);
+      if (saved && !preview) {
+        setPoints(saved.polygon);
+        setName(saved.name);
+        setNote(saved.note);
+        setTool("corners");
+        setComplete(true);
+        setCollapsed(false);
+        setNotice("Your last request may not have gone through. Tap Request territory to send it again; it will not be sent twice.");
+      }
+    }, 0);
     const again = () => { if (document.visibilityState === "visible") void refresh(); };
     document.addEventListener("visibilitychange", again);
     return () => {
       clearTimeout(first);
       document.removeEventListener("visibilitychange", again);
     };
-  }, [refresh]);
+  }, [refresh, api, preview]);
 
   const mapAreas: ManagedTerritory[] = useMemo(
     () =>
@@ -113,15 +128,21 @@ export default function RequestTerritoryScreen({
   async function send() {
     if (lock.current) return;
     setError("");
+    setNotice("");
+    let attemptId: string;
     try {
       const polygon = validateRequestPolygon(points);
       if (!name.trim()) throw new Error("Give this area a short name.");
-      const key = JSON.stringify({ polygon, name: name.trim(), note: note.trim() });
-      if (attempt.current?.key !== key) attempt.current = { key, id: crypto.randomUUID() };
+      // Offline: say so before anything is saved or sent. The area stays on screen.
+      if (!preview && typeof navigator !== "undefined" && navigator.onLine === false) {
+        setError(requestErrorMessage("offline"));
+        return;
+      }
+      attemptId = (preview ? { id: crypto.randomUUID() } : beginAttempt(store.current, api.uid, { name, note, polygon })).id;
       lock.current = true;
       setBusy(true);
-      await api.create({ id: attempt.current.id, name: name.trim(), note: note.trim(), polygon });
-      attempt.current = null;
+      await api.create({ id: attemptId, name: name.trim(), note: note.trim(), polygon });
+      clearAttempt(store.current, api.uid);
       setNotice("Request sent. An admin will review it — you can watch the status below.");
       setPoints([]);
       setComplete(false);
@@ -131,14 +152,11 @@ export default function RequestTerritoryScreen({
       setCollapsed(false);
       await refresh();
     } catch (e) {
-      const code = (e as { code?: string }).code;
-      setError(
-        e instanceof Error && !code
-          ? e.message
-          : code === "permission-denied"
-          ? "This request was not accepted. Redraw a smaller area, check the name, and try again."
-          : "The request could not be sent. Check your connection and tap Request again — it will not be sent twice."
-      );
+      // Definitive answers (cap, validation, test account, not approved) drop the saved id. Unknown outcomes keep it.
+      if (isDefinitive(e)) clearAttempt(store.current, api.uid);
+      if (e instanceof RequestSendError) setError(e.message);
+      else if (e instanceof Error && !(e as { code?: string }).code) setError(e.message);
+      else setError(requestErrorMessage("unknown"));
     } finally {
       lock.current = false;
       setBusy(false);
@@ -233,7 +251,7 @@ export default function RequestTerritoryScreen({
               {error && <p className="rt-request-error" role="alert">{error}</p>}
               {notice && <p className="rt-request-notice" role="status">{notice}</p>}
               {!notice && !mine?.length && <p className="rt-help">Draw the neighborhood you want to work on the map, then tap Request territory.</p>}
-              <RequestList items={mine} error={listError} selected={selected} onSelect={setSelected} />
+              <RequestList items={mine} error={listError} selected={selected} onSelect={setSelected} onRetry={() => void refresh()} />
             </>
           )}
         </TerritorySheet>
@@ -242,8 +260,15 @@ export default function RequestTerritoryScreen({
   );
 }
 
-function RequestList({ items, error, selected, onSelect }: { items: RequestRecord[] | null; error: string; selected: string; onSelect: (id: string) => void }) {
-  if (error) return <p className="rt-request-error" role="alert">{error}</p>;
+function RequestList({ items, error, selected, onSelect, onRetry }: { items: RequestRecord[] | null; error: string; selected: string; onSelect: (id: string) => void; onRetry: () => void }) {
+  if (error) {
+    return (
+      <div className="rt-request-error" role="alert">
+        <p>{error}</p>
+        <button type="button" className="rt-primary rt-request-send" onClick={onRetry}>Try again</button>
+      </div>
+    );
+  }
   if (!items) return <p className="rt-help">Loading your requests…</p>;
   if (!items.length) return null;
   return (
