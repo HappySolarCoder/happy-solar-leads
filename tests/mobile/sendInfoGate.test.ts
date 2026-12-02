@@ -161,7 +161,7 @@ test("a non-owner setter posts the form once and does not queue a contact draft"
   const modal = readFileSync(path.join(root, "app/components/LeadEditorModal.tsx"), "utf8");
   const hook = readFileSync(path.join(root, "app/field/useFieldData.ts"), "utf8");
   assert.match(modal, /patchWithoutLockedContact/);
-  assert.doesNotMatch(modal, /'Save Changes'/);
+  assert.match(modal, /alert\(CONTACT_OWNER_ONLY_MESSAGE\)/);
   assert.match(modal, /setSendNotice\(result\.notice\)/);
   assert.match(hook, /await parkDeniedContact\(leadId\)/);
   assert.match(hook, /Never delete them/);

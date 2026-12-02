@@ -222,7 +222,7 @@ test("notes over the char cap or the full route body are blocked at input and no
   assert.match(modal, /notesEditTooLong/);
   assert.match(modal, /if \(notesTooLong && canWrite\)/);
   assert.doesNotMatch(modal, /if \(notesTooLong\) return/);
-  assert.doesNotMatch(modal, /'Save Changes'/);
+  assert.match(modal, /disabled=\{isSaving \|\| notesTooLong\}/);
 });
 
 test("99k notes plus 99k baseNotes stay under 256 KB and send", async () => {

@@ -2,13 +2,13 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { sendIntentsFor } from '@/app/utils/schedulingSendIntent';
-import { X, Phone, Send } from 'lucide-react';
+import { X, Phone, Save, Send } from 'lucide-react';
 import { Lead, User } from '@/app/types';
 import { NOTES_BLANK_MESSAGE, NOTES_TOO_LONG_MESSAGE, notesEditTooLong, parkedNotesNotice, phoneClockNotice, whitespaceNotesChange, type NotesLengthDraft } from '@/app/field/notesLimits';
 import { DIRECT_MOBILE_WRITES } from '@/app/field/directWrites';
-import { contactSaveFields, editorSavePatch, officeLeadSave } from './contactPatch';
+import { contactNotSavedMessage, contactSaveFields, editorSavePatch, officeLeadSave, skippedContactFields } from './contactPatch';
 import { isDeviceOnline } from '@/app/utils/connectivity';
-import {
+import { CONTACT_OWNER_ONLY_MESSAGE,
   CONTACT_NOT_SENT_MESSAGE,
   CONTACT_STILL_SAVING_MESSAGE,
   contactSaveDeniedError,
@@ -35,7 +35,7 @@ import {
 const SAVED_MESSAGE = 'Your changes are saved.';
 const SAVED_NOT_SENT_MESSAGE = 'Your changes are saved, but the info was not sent.';
 const PENDING_FIELD_WORK_MESSAGE =
-  'Sent. The contact edits were not saved to this pin because it has pending field changes. Sync or review them in Field tools.';
+  'Nothing was sent. This pin has pending field changes. Sync or review them in Field tools first, so the message never carries edits that were not saved.';
 
 interface LeadEditorModalProps {
   signedInRep?: User | null;
@@ -43,6 +43,8 @@ interface LeadEditorModalProps {
   saveLeadPatch?: (patch: Partial<Lead>) => Promise<void>;
   mobileMode?: boolean;
   pendingFieldWork?: boolean;
+  /** Test seam: the function that posts to the scheduling route. Production always uses sendSchedulingNotification. */
+  sendScheduling?: typeof sendSchedulingNotification;
   fieldContext?: string;
   onInfoSent?: () => Promise<void>;
   lead: Lead;
@@ -51,7 +53,7 @@ interface LeadEditorModalProps {
   onSave: () => void;
 }
 
-export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, signedInRep, fieldContext, onInfoSent, mobileMode = false, pendingFieldWork = false, saveLeadPatch, pendingDrafts }: LeadEditorModalProps) {
+export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, signedInRep, fieldContext, onInfoSent, mobileMode = false, pendingFieldWork = false, saveLeadPatch, pendingDrafts, sendScheduling = sendSchedulingNotification }: LeadEditorModalProps) {
   const [formData, setFormData] = useState({
     name: lead.name,
     address: lead.address,
@@ -166,6 +168,41 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
     return { contactSkipped: false };
   };
 
+  const handleSave = async () => {
+    if (mobileMode && pendingFieldWork) { alert('Sync or review this pin’s pending changes in Field tools before editing contact details. You can still send the scheduling information.'); return; }
+    if (whitespaceNotesChange(lead.notes || '', formData.notes)) {
+      setNotesNotice(NOTES_BLANK_MESSAGE);
+      setIsSaving(true);
+      try {
+        const saved = await persistEditor(true);
+        invalidateLeadsCache();
+        if (saved.contactSkipped) alert(CONTACT_OWNER_ONLY_MESSAGE);
+      } catch (error) {
+        alert(`Changes could not be saved. ${(error as Error).message}`);
+      } finally {
+        setIsSaving(false);
+      }
+      return;
+    }
+    setNotesNotice(null);
+    setIsSaving(true);
+
+    try {
+      const saved = await persistEditor(notesTooLong);
+      invalidateLeadsCache();
+      if (saved.contactSkipped) {
+        alert(CONTACT_OWNER_ONLY_MESSAGE);
+        return;
+      }
+      if (!notesTooLong) onSave();
+    } catch (error) {
+      if ((error as Error).message === NOTES_TOO_LONG_MESSAGE) return;
+      alert(`Changes could not be saved. ${(error as Error).message}`);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   const handleSendInfo = async () => {
     if (sendingRef.current || isSending) return;
     const uid = signedInRep?.id || auth?.currentUser?.uid || '';
@@ -176,6 +213,12 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
     setSendNotice(null);
 
     try {
+      // Send never carries edits that were not saved. With pending field work the pin cannot be edited (Save Changes is
+      // blocked the same way), so Send waits for that work to sync or be reviewed instead of posting unsaved edits.
+      if (mobileMode && pendingFieldWork) {
+        setSendNotice(PENDING_FIELD_WORK_MESSAGE);
+        return;
+      }
       const built = buildSchedulingPayload(formData, lead, fieldContext);
       if (!built.ok) {
         alert(built.message);
@@ -203,16 +246,13 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
       // Over-long notes are not part of that write. A rep who cannot write contact fields
       // does not queue a contact draft. The form still posts.
       const actor = signedInRep || currentUser;
-      // Save Changes was blocked while this pin had pending field work. Send skips the save the same way.
-      const skipSave = mobileMode && pendingFieldWork;
       const blankNotes = whitespaceNotesChange(lead.notes || '', formData.notes);
       setNotesNotice(blankNotes ? NOTES_BLANK_MESSAGE : null);
       let notesBlocked = false;
       let savedToPin = false;
       const formKey = JSON.stringify(formData);
-      if (skipSave) {
-        // Nothing is written to the pin. The form still posts.
-      } else if (savedFormRef.current === formKey) {
+      let skippedNote = '';
+      if (savedFormRef.current === formKey) {
         // A retry after a failed send. These edits are already saved.
         savedToPin = true;
       } else {
@@ -222,6 +262,7 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
           invalidateLeadsCache();
           savedFormRef.current = formKey;
           savedToPin = !saved.contactSkipped;
+          if (saved.contactSkipped) skippedNote = contactNotSavedMessage(skippedContactFields(lead, formData));
         } catch (error) {
           if ((error as Error).message === NOTES_TOO_LONG_MESSAGE) notesBlocked = true;
           else if (!contactSaveDeniedError(error)) {
@@ -272,7 +313,7 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
           },
           post: async () => {
             // One attempt. An ambiguous response is never retried.
-            const outcome = await sendSchedulingNotification(built.payload, {
+            const outcome = await sendScheduling(built.payload, {
               accountId: uid,
               idempotencyKey,
               getToken: async (forceRefresh) => {
@@ -316,7 +357,8 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
         throw error;
       }
       if ((delivered || result.posted === 0) && result.notice) setSendNotice(result.notice);
-      else if (delivered && skipSave) setSendNotice(PENDING_FIELD_WORK_MESSAGE);
+      // A non-owner's contact edits are not written to the pin. Say which ones, so the rep is not left guessing.
+      if (skippedNote) setSendNotice((n) => (n ? `${n} ${skippedNote}` : skippedNote));
     } catch {
       // An ambiguous response is never retried.
       setSendNotice(AMBIGUOUS_SEND_MESSAGE);
@@ -507,6 +549,16 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
 
           {/* Footer Actions */}
           <div className="sticky bottom-0 bg-white border-t border-[#E2E8F0] px-6 py-4 space-y-3">
+            {/* Save only: works for a blocked account or a rate-limit cooldown, where Send is disabled */}
+            <button
+              onClick={handleSave}
+              disabled={isSaving || notesTooLong}
+              className="w-full px-4 py-3 bg-[#4299E1] hover:bg-[#3182CE] text-white rounded-lg font-semibold transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+            >
+              <Save className="w-5 h-5" />
+              {isSaving ? 'Saving...' : 'Save Changes'}
+            </button>
+
             {/* Step 1: Send Info */}
             {(cooldownUntil > now || sendNotice) && (
               <p role="status" className="text-sm text-center text-[#4A5568]">

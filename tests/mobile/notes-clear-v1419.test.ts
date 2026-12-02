@@ -578,7 +578,7 @@ test("parked note reasons are visible and a whitespace save is not treated as sa
   assert.match(detail, /parkedNotesNotice/);
   assert.match(detail, /whitespaceNotesChange/);
   assert.match(modal, /NOTES_BLANK_MESSAGE/);
-  assert.match(modal, /setNotesNotice\(blankNotes \? NOTES_BLANK_MESSAGE : null\)/);
+  assert.match(modal, /setNotesNotice\(NOTES_BLANK_MESSAGE\)/);
   assert.match(modal, /parkedNotesNotice/);
   assert.doesNotMatch(modal, /if \(notesTooLong\) return/);
   assert.match(workspace, /parkedNotesBanner/);

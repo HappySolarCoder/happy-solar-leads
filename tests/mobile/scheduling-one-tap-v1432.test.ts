@@ -94,8 +94,14 @@ async function edit(env: Env, which: "name" | "zip" | "phone" | "email" | "bill"
 
 function primary(env: Env): HTMLButtonElement {
   const buttons = [...env.box.querySelectorAll("button")] as HTMLButtonElement[];
-  const found = buttons.find((b) => /Save Changes|Send Info to Scheduling Manager/.test(b.textContent || ""));
+  const found = buttons.find((b) => /Send Info to Scheduling Manager/.test(b.textContent || ""));
   assert.ok(found, "primary button");
+  return found;
+}
+
+function saveOnly(env: Env): HTMLButtonElement {
+  const found = ([...env.box.querySelectorAll("button")] as HTMLButtonElement[]).find((b) => /Save Changes/.test(b.textContent || ""));
+  assert.ok(found, "Save Changes button");
   return found;
 }
 
@@ -113,11 +119,11 @@ globalThis.fetch = (async () => { fetchCalls++; return new Response("{}", { stat
 
 const sending = !/LeadEditorModal\.before/.test(modalPath);
 
-test("the sheet has one primary button and no Save Changes button", async () => {
+test("Send is the primary button; Save Changes is a separate save-only action", async () => {
   const env = await mount({ lead: lead() });
   const labels = [...env.box.querySelectorAll("button")].map((b) => (b.textContent || "").trim()).filter(Boolean);
   if (sending) {
-    assert.equal(labels.some((l) => /Save Changes/.test(l)), false);
+    assert.equal(labels.filter((l) => /Save Changes/.test(l)).length, 1);
     assert.equal(labels.filter((l) => /Send Info to Scheduling Manager/.test(l)).length, 1);
     assert.equal(env.box.querySelector('a[href^="tel:"]'), null, "no call link before a send");
   }
@@ -212,18 +218,16 @@ test("a validation failure saves nothing and sends nothing", async () => {
   await env.unmount();
 });
 
-test("tel href is E.164, hides on an undialable or blank number (fallback switch is off)", () => {
+test("tel href is E.164, hides on an undialable or blank number (no built-in fallback number)", () => {
   assert.equal(schedulingManagerE164("(555) 010-0123"), "+15550100123");
   assert.equal(schedulingManagerE164("1 555 010 0123"), "+15550100123");
   assert.equal(schedulingManagerE164("+44 20 7946 0958"), "+442079460958");
   assert.equal(schedulingManagerE164("555-0100"), null);
   assert.equal(schedulingManagerE164("555 010 0123 ext 2"), null);
-  assert.equal(schedulingManagerTelHref("(555) 010-0123", "(716) 272-9889"), "tel:+15550100123");
-  assert.equal(schedulingManagerTelHref("", "(716) 272-9889"), "tel:+17162729889", "explicit fallback still works (switch on)");
-  assert.equal(schedulingManagerTelHref(""), null, "switch is off: blank hides the button");
+  assert.equal(schedulingManagerTelHref("(555) 010-0123"), "tel:+15550100123");
+  assert.equal(schedulingManagerTelHref(""), null, "blank hides the button (no built-in number)");
   assert.equal(schedulingManagerTelHref(undefined), null);
-  assert.equal(schedulingManagerTelHref("555-0100", "(716) 272-9889"), null, "never dials a different number than the one set");
-  assert.equal(schedulingManagerTelHref("", ""), null);
+  assert.equal(schedulingManagerTelHref("555-0100"), null, "never dials a different number than the one set");
   assert.equal(SCHEDULING_MANAGER_NO_NUMBER_NOTE, "Scheduling Manager number not set, ask an admin.");
 });
 

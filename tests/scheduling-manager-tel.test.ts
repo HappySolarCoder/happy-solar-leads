@@ -1,17 +1,14 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  FALLBACK_SCHEDULING_MANAGER_PHONE,
-  SCHEDULING_MANAGER_FALLBACK_ENABLED,
   SCHEDULING_MANAGER_NO_NUMBER_NOTE,
   schedulingManagerE164,
   schedulingManagerTelDigits,
   schedulingManagerTelHref,
 } from '../app/utils/schedulingManagerTel.ts';
 
-describe('scheduling manager tel (one shared helper, one switch)', () => {
-  it('the fallback switch is off: a blank or unreadable setting gives no number', () => {
-    assert.equal(SCHEDULING_MANAGER_FALLBACK_ENABLED, false);
+describe('scheduling manager tel (one shared helper, no built-in number)', () => {
+  it('a blank or unreadable setting gives no number', () => {
     for (const v of [null, undefined, '', '   ', 'not-a-phone']) {
       assert.equal(schedulingManagerTelDigits(v as never), '', String(v));
       assert.equal(schedulingManagerTelHref(v as never), null, String(v));
@@ -19,9 +16,12 @@ describe('scheduling manager tel (one shared helper, one switch)', () => {
     assert.equal(schedulingManagerTelHref('555-0100'), null, 'never dials a different number than the one set');
   });
 
-  it('the historical number is still reachable only by passing it explicitly (what flipping the switch does)', () => {
-    assert.equal(FALLBACK_SCHEDULING_MANAGER_PHONE, '(716) 272-9889');
-    assert.equal(schedulingManagerTelHref('', FALLBACK_SCHEDULING_MANAGER_PHONE), 'tel:+17162729889');
+  it('the old built-in number is gone from the helper and its exports', async () => {
+    const mod = await import('../app/utils/schedulingManagerTel.ts') as Record<string, unknown>;
+    assert.equal('FALLBACK_SCHEDULING_MANAGER_PHONE' in mod, false);
+    assert.equal('SCHEDULING_MANAGER_FALLBACK_ENABLED' in mod, false);
+    const { readFileSync } = await import('node:fs');
+    assert.equal(/272.?9889/.test(readFileSync(new URL('../app/utils/schedulingManagerTel.ts', import.meta.url), 'utf8')), false);
   });
 
   it('formats a configured number without dropping a country code', () => {

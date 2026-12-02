@@ -82,3 +82,14 @@ export function officeLeadSave(lead: Lead, form: ContactForm): Lead {
     ...fields,
   };
 }
+
+const FIELD_LABELS: Record<string, string> = { name: 'name', phone: 'phone', email: 'email', address: 'address', city: 'city', state: 'state', zip: 'zip', estimatedBill: 'monthly bill', propertyType: 'property type' };
+/** Contact fields (never notes) the rep changed in the form, by readable name. Used to say what a non-owner's Send did not save. */
+export function skippedContactFields(lead: Lead, form: ContactForm): string[] {
+  const patch = editorSavePatch(lead, form, false);
+  return Object.keys(patch ?? {}).filter((key) => key !== 'notes').map((key) => FIELD_LABELS[key] ?? key.replace(/([A-Z])/g, ' $1').toLowerCase());
+}
+export function contactNotSavedMessage(fields: string[]): string {
+  const list = fields.length ? fields.join(', ') : 'contact details';
+  return `Not saved to this pin: ${list}. Only the pin's owner can change contact details here. The message still went with what you typed.`;
+}

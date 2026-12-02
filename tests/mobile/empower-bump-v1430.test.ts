@@ -9,8 +9,6 @@ import {
 } from "../../app/empower/empowerBump";
 import { bandChoices, type EmpowerBumpPayload } from "../../app/empower/bumpLogic";
 import {
-  FALLBACK_SCHEDULING_MANAGER_PHONE,
-  SCHEDULING_MANAGER_FALLBACK_ENABLED,
   schedulingManagerTelDigits,
 } from "../../app/utils/schedulingManagerTel";
 
@@ -106,11 +104,9 @@ test("LeadDetail shows the existing tel: Scheduling Manager button only after a 
 });
 
 test("the post-bump call button reuses the existing tel: number and does not invent one or use App.openUrl", () => {
-  // The shared helper keeps the historical number behind ONE switch, which is off: a blank setting hides the button.
-  assert.equal(FALLBACK_SCHEDULING_MANAGER_PHONE, "(716) 272-9889");
-  assert.equal(SCHEDULING_MANAGER_FALLBACK_ENABLED, false);
+  // The shared helper has no built-in number: a blank setting hides the button on Bump and on Send Info alike.
   assert.equal(schedulingManagerTelDigits(""), "");
-  assert.equal(schedulingManagerTelDigits(FALLBACK_SCHEDULING_MANAGER_PHONE), "7162729889");
+  assert.equal(schedulingManagerTelDigits("(716) 555-0100"), "7165550100");
 
   const button = read("app/components/SchedulingManagerCallButton.tsx");
   assert.match(button, /SCHEDULING_MANAGER_NO_NUMBER_NOTE/);

@@ -1,27 +1,10 @@
-/** The historical number. Only used while SCHEDULING_MANAGER_FALLBACK_ENABLED is true. */
-export const FALLBACK_SCHEDULING_MANAGER_PHONE = '(716) 272-9889';
-
 /**
- * THE switch (shared by Empower Bump's post-bump Call button and the Scheduling Manager Send Info screen).
- * false: the only number the app dials is adminSettings/global.schedulingManagerPhone. If it is empty or cannot
- *        be dialed the Call button is hidden and SCHEDULING_MANAGER_NO_NUMBER_NOTE is shown instead.
- * true:  the historical behavior, a blank setting falls back to FALLBACK_SCHEDULING_MANAGER_PHONE.
- * Flip this one constant to restore the old behavior on both screens.
- */
-export const SCHEDULING_MANAGER_FALLBACK_ENABLED = false;
-
-/** The number used when the setting is blank, or '' when the fallback is switched off. */
-export const ACTIVE_FALLBACK_SCHEDULING_MANAGER_PHONE = SCHEDULING_MANAGER_FALLBACK_ENABLED ? FALLBACK_SCHEDULING_MANAGER_PHONE : '';
-
-/**
- * Digits for a `tel:` URL. Missing or non-numeric input uses the fallback number when the switch is on,
- * otherwise returns '' (no number).
+ * Digits for a `tel:` URL. Missing or non-numeric input returns '' (no number): the app only ever dials
+ * adminSettings/global.schedulingManagerPhone. There is no built-in fallback number (removed; prod's setting is set).
  * Kept synchronous so the dialer can open inside the tap gesture.
  */
 export function schedulingManagerTelDigits(phone: string | null | undefined): string {
-  const fallbackDigits = ACTIVE_FALLBACK_SCHEDULING_MANAGER_PHONE.replace(/\D/g, '');
-  const digits = (phone ?? '').replace(/\D/g, '');
-  return digits || fallbackDigits;
+  return (phone ?? '').replace(/\D/g, '');
 }
 
 /** Shown in place of the Call button when the configured number cannot be dialed. */
@@ -42,15 +25,11 @@ export function schedulingManagerE164(phone: string | null | undefined): string 
 }
 
 /**
- * tel: link for the Call Scheduling Manager button. Synchronous so the dialer opens inside the tap.
- * A blank setting uses the fallback number only when the switch is on (otherwise null). A setting that is present
- * but cannot be dialed returns null, so the app never dials a different number than the one set.
+ * tel: link for the Call Scheduling Manager button (shared by Empower Bump and Send Info). Synchronous so the dialer
+ * opens inside the tap. A blank or undialable setting returns null: the Call button is hidden and
+ * SCHEDULING_MANAGER_NO_NUMBER_NOTE is shown. The app never dials a number other than the one set.
  */
-export function schedulingManagerTelHref(
-  configured: string | null | undefined,
-  fallback: string = ACTIVE_FALLBACK_SCHEDULING_MANAGER_PHONE,
-): string | null {
-  const source = (configured ?? '').trim() ? configured : fallback;
-  const e164 = schedulingManagerE164(source);
+export function schedulingManagerTelHref(configured: string | null | undefined): string | null {
+  const e164 = schedulingManagerE164(configured);
   return e164 ? `tel:${e164}` : null;
 }
