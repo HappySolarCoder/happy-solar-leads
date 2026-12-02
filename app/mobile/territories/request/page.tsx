@@ -1,13 +1,12 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { doc, getDoc } from "firebase/firestore";
 import { auth, db } from "@/app/utils/firebase";
 import { MobileLoading } from "../../_components/MobileShell";
 import RequestTerritoryScreen from "../requests/RequestTerritoryScreen";
 import { firestoreRequesterApi, type RequesterApi } from "../requests/model";
 
-/** Like the territory editor, this page does not subscribe to all leads: it needs only the signed-in rep's id and name. */
+/** Like the territory editor, this page does not subscribe to all leads: it needs only the signed-in rep's id. The server takes the name from the profile. */
 export default function RequestTerritoryPage() {
   const router = useRouter();
   const [api, setApi] = useState<RequesterApi | null>(null);
@@ -20,9 +19,7 @@ export default function RequestTerritoryPage() {
         if (active) router.replace("/login");
         return;
       }
-      const profile = await getDoc(doc(db, "users", user.uid)).catch(() => null);
-      const name = String(profile?.data()?.name || user.displayName || user.email || "Rep");
-      if (active) setApi(firestoreRequesterApi(db, { id: user.uid, name }));
+      if (active) setApi(firestoreRequesterApi(db, { id: user.uid }, async () => auth?.currentUser?.getIdToken()));
     })();
     return () => {
       active = false;
