@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
+import { sendIntentsFor } from '@/app/utils/schedulingSendIntent';
 import { X, Phone, Send } from 'lucide-react';
 import { Lead, User } from '@/app/types';
 import { NOTES_BLANK_MESSAGE, NOTES_TOO_LONG_MESSAGE, notesEditTooLong, parkedNotesNotice, phoneClockNotice, whitespaceNotesChange, type NotesLengthDraft } from '@/app/field/notesLimits';
@@ -72,6 +73,7 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
   const [cooldownUntil, setCooldownUntil] = useState(0);
   const [now, setNow] = useState(0);
   const sendingRef = useRef(false);
+  const sendIntents = useRef(sendIntentsFor(lead.id));
   // Cached before the call tap. Reading this during the click must not await.
   // null while loading; '' when unset or denied. No fallback number: unset hides the Call button.
   const [schedulingManagerPhone, setSchedulingManagerPhone] = useState<string | null>(null);
@@ -179,6 +181,8 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
         alert(built.message);
         return;
       }
+      // Minted at tap time, before any await (user lookup, save, token). Same key for every retry of this send.
+      const idempotencyKey = sendIntents.current.begin(built.payload);
 
       let user = signedInRep || currentUser;
       if (!user) {
@@ -270,6 +274,7 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
             // One attempt. An ambiguous response is never retried.
             const outcome = await sendSchedulingNotification(built.payload, {
               accountId: uid,
+              idempotencyKey,
               getToken: async (forceRefresh) => {
                 const current = auth?.currentUser;
                 if (!current) throw new Error('signed-out');
@@ -278,6 +283,7 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
             });
             if (outcome.status === 'sent') {
               delivered = true;
+              sendIntents.current.complete();
               setInfoSent(true);
               void onInfoSent?.().catch(() => {});
               return;
