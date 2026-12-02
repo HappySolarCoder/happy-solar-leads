@@ -11,6 +11,7 @@ import {
   MAX_PENDING_COUNT,
   MAX_PENDING_PER_USER,
   PENDING_CAP_MESSAGE,
+  MAX_MINE_REQUESTS,
   MAX_REQUEST_LIST,
   REQUEST_ID_PATTERN,
   TERRITORY_REQUESTS,
@@ -20,8 +21,8 @@ import {
   validateRequestPolygon,
 } from '../territoryRequests';
 
-// Admin API for territory requests. Requesters create and read their own requests straight
-// from Firestore (see firestore.rules). Only this route decides a request.
+// Admin API for territory requests, plus requester create and GET ?mine=1.
+// Client creates are denied in rules; only this route writes a request or decides one.
 //
 // Approve uses the same assignment path admins use today (territoryV2 begin-assignment and
 // continue-assignment: overlap check, rep eligibility, read-time pin ownership untouched).
@@ -165,10 +166,34 @@ export function createTerritoryRequestHandlers(deps: Deps) {
     };
   }
 
+  function serializeMine(doc: DocumentSnapshot) {
+    const row = serialize(doc);
+    return {
+      id: row.id,
+      name: row.name,
+      note: row.note,
+      polygon: row.polygon,
+      status: row.status,
+      createdAt: row.createdAt,
+      denyReason: row.denyReason,
+      territoryId: row.territoryId,
+    };
+  }
+
   async function GET(req: NextRequest) {
     try {
-      const { db } = await adminFor(req);
       const params = req.nextUrl.searchParams;
+      // Any approved, non-test requester may list their own requests. Never the admin queue.
+      if (params.get('mine') === '1') {
+        const who = await requesterFor(req);
+        const snap = await who.db.collection(TERRITORY_REQUESTS)
+          .where('requesterUid', '==', who.uid)
+          .orderBy('createdAt', 'desc')
+          .limit(MAX_MINE_REQUESTS)
+          .get();
+        return json({ requests: snap.docs.map(serializeMine), limit: MAX_MINE_REQUESTS });
+      }
+      const { db } = await adminFor(req);
       if (params.get('countOnly') === '1') {
         const snap = await db.collection(TERRITORY_REQUESTS).where('status', '==', 'pending').limit(MAX_PENDING_COUNT).get();
         return json({ pending: snap.size, capped: snap.size >= MAX_PENDING_COUNT });

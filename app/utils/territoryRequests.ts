@@ -11,6 +11,8 @@ export const MAX_REQUEST_SPAN_DEG = 0.35;
 export const REQUEST_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** Admin list and badge reads never return more than this many requests. */
 export const MAX_REQUEST_LIST = 50;
+/** A requester listing their own requests (GET ?mine=1). */
+export const MAX_MINE_REQUESTS = 20;
 export const MAX_PENDING_COUNT = 100;
 /** Open requests (pending, or being approved) one user may have at a time. Enforced by POST /api/territory-requests. */
 export const MAX_PENDING_PER_USER = 3;

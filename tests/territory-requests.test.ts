@@ -404,6 +404,60 @@ function withHooks(hooks: { beforeBegin?: () => Promise<void>; afterBegin?: () =
   }));
 }
 
+
+describe('territory requests: GET ?mine=1 (requester list)', () => {
+  it('returns only the signed-in requester\'s own requests, newest first, limited to 20', async () => {
+    for (const n of [1, 2, 3]) await seedRequest(n);
+    await seedRequest(4, { requesterUid: 'other', requesterName: 'Other Rep', name: 'Other area' });
+    await seedRequest(5, { status: 'denied', denyReason: 'Covered already' });
+    const res = await call('GET', 'rep', { query: '?mine=1' });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.limit, 20);
+    assert.equal(body.requests.length, 4, 'the other user\'s request is excluded');
+    assert.deepEqual(body.requests.map((r: { id: string }) => r.id), [ID(5), ID(3), ID(2), ID(1)], 'newest first');
+    const denied = body.requests[0];
+    assert.deepEqual(Object.keys(denied).sort(), ['createdAt', 'denyReason', 'id', 'name', 'note', 'polygon', 'status', 'territoryId']);
+    assert.equal(denied.status, 'denied');
+    assert.equal(denied.denyReason, 'Covered already');
+    assert.equal(denied.territoryId, null);
+    assert.ok(!body.requests.some((r: { name: string; requesterUid?: string }) => r.requesterUid || r.name === 'Other area'));
+  });
+
+  it('hard-caps at 20 even when more exist, and maps approving to pending', async () => {
+    for (let n = 1; n <= 21; n++) await seedRequest(n);
+    await seedRequest(22, { status: 'approving', name: 'Newest' });
+    const body = await (await call('GET', 'rep', { query: '?mine=1' })).json();
+    assert.equal(body.requests.length, 20);
+    assert.equal(body.requests[0].id, ID(22));
+    assert.equal(body.requests[0].name, 'Newest');
+    assert.equal(body.requests[0].status, 'pending', 'approving reads as pending to the requester');
+    assert.equal(body.requests[19].id, ID(3), 'the oldest two are dropped');
+  });
+
+  it('requires a bearer token; test and unapproved accounts are refused; a limit query cannot raise the cap', async () => {
+    await seedRequest(1);
+    assert.equal((await call('GET', null, { query: '?mine=1' })).status, 401);
+    await db.collection('users').doc('demoFlag').set({ ...ACTIVE, role: 'setter', name: 'Demo', isTestAccount: true });
+    assert.equal((await (await call('GET', 'demoFlag', { query: '?mine=1' })).json()).code, 'test_account');
+    const over = await (await call('GET', 'rep', { query: '?mine=1&limit=100000' })).json();
+    assert.equal(over.limit, 20);
+    // Admin list and badge stay admin-only even when a rep is signed in.
+    assert.equal((await call('GET', 'rep')).status, 403);
+    assert.equal((await call('GET', 'rep', { query: '?countOnly=1' })).status, 403);
+    assert.equal((await call('GET', 'rep', { query: '?status=pending' })).status, 403);
+  });
+
+  it('an admin using mine=1 sees only their own requests, not the review queue', async () => {
+    await seedRequest(1);
+    await seedRequest(2, { requesterUid: 'admin', requesterName: 'Admin', name: "Admin's area" });
+    const mine = await (await call('GET', 'admin', { query: '?mine=1' })).json();
+    assert.deepEqual(mine.requests.map((r: { id: string }) => r.id), [ID(2)]);
+    const queue = await (await call('GET', 'admin')).json();
+    assert.ok(queue.requests.some((r: { id: string }) => r.id === ID(1)));
+  });
+});
+
 describe('territory requests: deny a request stuck in approving, safely against a concurrent approve', () => {
   it('denies an approving request with nothing assigned yet, without waiting for the claim to go stale; a later approve stops', async () => {
     await seedRequest(40, { status: 'approving', claimedBy: 'manager', claimedAtMs: clock });
