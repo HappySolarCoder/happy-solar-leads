@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import type { DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
 import type { adminAuth, adminDb } from '../firebase-admin';
-import { territoryV2 } from './territoryManagementV2';
+import { territoryErrorCode, territoryV2 } from './territoryManagementV2';
 import { mayManageTerritories, polygonsOverlap, type TerritoryMember } from '../territoryManager';
 import {
   MAX_DENY_REASON,
@@ -77,9 +77,11 @@ export function createTerritoryRequestHandlers(deps: Deps) {
   function errorResponse(error: unknown) {
     const e = error as { status?: number; message?: string };
     if (!e.status) console.error('[territory-requests]', error);
+    const status = e.status || 500;
+    const message = e.status ? e.message! : 'The request could not be completed. Check your connection and retry.';
     return NextResponse.json(
-      { error: e.status ? e.message : 'The request could not be completed. Check your connection and retry.' },
-      { status: e.status || 500, headers: { 'Cache-Control': 'no-store' } },
+      { error: message, code: territoryErrorCode(status, message) },
+      { status, headers: { 'Cache-Control': 'no-store' } },
     );
   }
 

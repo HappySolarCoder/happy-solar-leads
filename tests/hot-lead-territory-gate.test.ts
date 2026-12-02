@@ -855,12 +855,12 @@ describe('3PL territory gate', () => {
   it('leaves knock count, rules, and indexes byte-identical, and does not read the feature flag', () => {
     const knock = readFileSync(new URL('../app/utils/knockCount.ts', import.meta.url));
     assert.equal(createHash('sha256').update(knock).digest('hex'), 'a00be3335708b5b54605b08f11bd37fb9fa5ada20e3c0cb428d57b58bf1dd226');
-    // Re-pinned for the fieldKnockEvents deny-all match (field owner territory PR). Nothing else in the rules changed.
+    // Re-pinned for the fieldKnockEvents deny-all match (field owner territory PR), then for territoryRequests + sameField (A-08) in the territory-request PR.
     const rules = readFileSync(new URL('../firestore.rules', import.meta.url));
-    assert.equal(createHash('sha256').update(rules).digest('hex'), 'd526c61dbfdd733359b4b3a69012e060f84d401a31dd92f731771e6dc13808b7');
+    assert.equal(createHash('sha256').update(rules).digest('hex'), '6ab0388c5f16efb1f67676a00ac07f3cf20b7acef43719914a43114bcbd5c46d');
     // Re-pinned for the fieldKnockEvents (uid ASC, actionAt DESC) index. Not deployed; it ships with the held rules deploy.
     const indexes = readFileSync(new URL('../firestore.indexes.json', import.meta.url));
-    assert.equal(createHash('sha256').update(indexes).digest('hex'), 'ecbc081576f5cf6d9f8d619b3c6fcbd7a0a99b0277beafcbeb04616832f20085');
+    assert.equal(createHash('sha256').update(indexes).digest('hex'), '7838f27f7bf9be84ff815bff7f84e8da9f2a9071466d8c541bae21ac8f75ad8e');
     for (const rel of [
       '../app/utils/server/territoryGate.ts',
       '../app/utils/server/fieldDispo.ts',
