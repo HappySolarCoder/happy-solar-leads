@@ -142,7 +142,19 @@ export function boundaryForSaveDetailed(raw: [number, number][] | TerritoryPoint
     const simple = tolerance === 0 ? ring : douglasPeucker(closed, tolerance).slice(0, -1);
     if (simple.length <= 80) {
       try {
-        const boundary = validateNewTerritoryPolygon(simple);
+        // The tolerance grew by 1.8x per step, so the first one that fits can overshoot (a regular wiggle collapses to a
+        // handful of corners at once). Bisect back to the smallest tolerance that still fits, so the edge moves as little as possible.
+        let best = simple;
+        if (tolerance > 0) {
+          let lo = tolerance / 1.8, hi = tolerance;
+          for (let i = 0; i < 10; i++) {
+            const mid = (lo + hi) / 2;
+            const trial = douglasPeucker(closed, mid).slice(0, -1);
+            if (trial.length <= 80) { hi = mid; best = trial; } else lo = mid;
+          }
+          try { validateNewTerritoryPolygon(best); } catch { best = simple; }
+        }
+        const boundary = validateNewTerritoryPolygon(best);
         const movedMeters = tolerance === 0 ? 0 : maxBoundaryDeviationMeters(ring, boundary);
         return { boundary, tracedCorners: ring.length, savedCorners: boundary.length, movedMeters, notice: boundaryMovedNotice(movedMeters, ring.length, boundary.length) };
       } catch (e) {

@@ -50,3 +50,17 @@ describe('simplification notice', () => {
     assert.equal(boundaryMovedNotice(500, 70, 70), null, 'nothing dropped, nothing to explain');
   });
 });
+
+describe('simplification keeps as many corners as fit', () => {
+  it('a regular 120-lobe wiggle is cut to the 80-corner limit with the smallest tolerance, not collapsed to a few corners', () => {
+    const star = Array.from({ length: 1200 }, (_, i) => {
+      const a = (i / 1200) * Math.PI * 2;
+      const p = pt(Math.cos(a) * (600 + 40 * Math.sin(a * 60)), Math.sin(a) * (600 + 40 * Math.sin(a * 60)));
+      return [p.lat, p.lng] as [number, number];
+    });
+    const r = boundaryForSaveDetailed(star);
+    assert.ok(r.savedCorners <= 80);
+    assert.ok(r.savedCorners >= 40, `kept ${r.savedCorners} corners`);
+    assert.ok(r.movedMeters < 120, `moved ${r.movedMeters}`);
+  });
+});

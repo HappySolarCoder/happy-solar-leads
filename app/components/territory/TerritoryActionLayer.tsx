@@ -51,7 +51,7 @@ export function TerritoryActionLayer({ actions, roster }: { actions: Actions; ro
               </div>
             )}
 
-            <div className="overflow-y-auto flex-1 border-t border-[#EDF2F7]" role="listbox" aria-label="Reps">
+            <div className="overflow-y-auto flex-1 min-h-[104px] max-h-[34vh] border-t border-[#EDF2F7]" role="listbox" aria-label="Reps">
               {list.length === 0 && <p className="p-4 text-sm text-[#718096]">No active reps on your team to choose from.</p>}
               {list.map((r) => (
                 <button key={r.id} type="button" role="option" aria-selected={selectedRep === r.id} disabled={saving} onClick={() => pick(r.id)} data-rep-row={r.id}
