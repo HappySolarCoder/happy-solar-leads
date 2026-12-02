@@ -391,3 +391,63 @@ describe('territory requests: create (POST) and the cap of 3 pending per user', 
     assert.equal((await call('GET', 'rep', { query: '?countOnly=1' })).status, 403);
   });
 });
+
+function withHooks(hooks: { beforeBegin?: () => Promise<void>; afterBegin?: () => Promise<void> }) {
+  const h = createTerritoryRequestHandlers({
+    adminAuth: (() => ({ verifyIdToken: async (token: string) => ({ uid: token.slice(4) }) })) as never,
+    adminDb: (() => db) as never,
+    now: () => clock,
+    hooks,
+  });
+  return (n: number) => h.POST(new NextRequest('https://example.test/api/territory-requests', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer uid:admin' }, body: JSON.stringify({ action: 'approve', id: ID(n) }),
+  }));
+}
+
+describe('territory requests: deny a request stuck in approving, safely against a concurrent approve', () => {
+  it('denies an approving request with nothing assigned yet, without waiting for the claim to go stale; a later approve stops', async () => {
+    await seedRequest(40, { status: 'approving', claimedBy: 'manager', claimedAtMs: clock });
+    const res = await deny('admin', ID(40), 'wrong spot');
+    assert.equal(res.status, 200);
+    const d = (await reqDoc(40))!;
+    assert.equal(d.status, 'denied'); assert.equal(d.denyReason, 'wrong spot'); assert.equal(d.claimedBy, null);
+    const late = await approve('admin', ID(40));
+    assert.equal(late.status, 409);
+    assert.equal(await count('territories'), 0);
+  });
+
+  it('refuses to deny once the area is being assigned (territory exists); the approval finishes normally', async () => {
+    await seedLead('p1', 42.905, -78.795);
+    await seedRequest(41);
+    let denyStatus = 0;
+    const approveWithDeny = withHooks({ afterBegin: async () => { denyStatus = (await deny('admin', ID(41), 'too late')).status; } });
+    const res = await approveWithDeny(41);
+    assert.equal(denyStatus, 409);
+    assert.equal(res.status, 200);
+    assert.equal((await reqDoc(41))!.status, 'approved');
+    assert.equal(await count('territories'), 1);
+  });
+
+  it('a deny that wins just before the area is created: approve stops and creates nothing', async () => {
+    await seedRequest(42);
+    const run = withHooks({ beforeBegin: async () => { assert.equal((await deny('admin', ID(42))).status, 200); } });
+    // The pre-check runs before the hook, so this models a deny landing after the check: approve must roll back.
+    await seedLead('p2', 42.905, -78.795);
+    const res = await run(42);
+    assert.equal(res.status, 409);
+    const body = await res.json();
+    assert.equal(body.code, 'request_conflict');
+    assert.match(body.error, /denied while it was being approved/);
+    assert.equal((await reqDoc(42))!.status, 'denied');
+    const live = await db.collection('territories').doc(ID(42)).get();
+    assert.equal(live.exists, false, 'the area was taken back');
+    assert.equal((await db.collection('leads').doc('p2').get()).data()!.assignedTo, undefined, 'the pin is back to unassigned');
+    assert.equal((await db.collection('leads').doc('p2').get()).data()!.status, 'unclaimed');
+  });
+
+  it('only an admin can deny an approving request', async () => {
+    await seedRequest(43, { status: 'approving', claimedBy: 'admin', claimedAtMs: clock });
+    assert.equal((await deny('manager', ID(43))).status, 403);
+    assert.equal((await reqDoc(43))!.status, 'approving');
+  });
+});

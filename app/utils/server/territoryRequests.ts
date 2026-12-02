@@ -1,9 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue, type DocumentSnapshot, type Firestore } from 'firebase-admin/firestore';
 import { isDeniedAccount } from './requireApprovedUser';
 import { isTestAccount } from './discordNotification';
 import type { adminAuth, adminDb } from '../firebase-admin';
-import { territoryErrorCode, territoryV2 } from './territoryManagementV2';
+import { revision, territoryErrorCode, territoryV2 } from './territoryManagementV2';
 import { mayManageTerritories, polygonsOverlap, type TerritoryMember } from '../territoryManager';
 import {
   MAX_DENY_REASON,
@@ -31,7 +32,13 @@ const MAX_ASSIGNMENT_PAGES = 10;
 /** An `approving` claim older than this can be taken over by any admin. */
 const CLAIM_STALE_MS = 2 * 60 * 1000;
 
-type Deps = { adminAuth: typeof adminAuth; adminDb: typeof adminDb; now?: () => number };
+type Deps = {
+  adminAuth: typeof adminAuth;
+  adminDb: typeof adminDb;
+  now?: () => number;
+  /** Test-only seams to interleave a deny with an approval at the exact point the race can happen. */
+  hooks?: { beforeBegin?: () => Promise<void>; afterBegin?: () => Promise<void> };
+};
 
 function fail(message: string, status = 400): never {
   throw Object.assign(new Error(message), { status });
@@ -223,8 +230,13 @@ export function createTerritoryRequestHandlers(deps: Deps) {
       }
       const name = cleanRequestText(d.name, 60);
       type Progress = { done: boolean; changed: number };
+      // An admin may have denied it while it was approving. Nothing exists yet, so just stop.
+      const recheck = (await ref.get()).data();
+      if (recheck?.status === 'denied') fail('This request was denied while it was being approved. Nothing was created.', 409);
+      await deps.hooks?.beforeBegin?.();
       let progress = await territoryV2(db, actor, { action: 'begin-assignment', kind: 'create', requestId: id, userId: d.requesterUid, name, polygon }) as Progress;
       began = true;
+      await deps.hooks?.afterBegin?.();
       let pages = 0;
       while (!progress.done && pages < MAX_ASSIGNMENT_PAGES) {
         progress = await territoryV2(db, actor, { action: 'continue-assignment', id, operationId: id }) as Progress;
@@ -235,13 +247,24 @@ export function createTerritoryRequestHandlers(deps: Deps) {
         return { id, status: 'approving' as const, territoryId: id, changed: progress.changed, done: false };
       }
       // 3. Finish. Only the claimant (or a taker-over of a stale claim) marks it approved.
-      await db.runTransaction(async (tx) => {
+      const wasDenied = await db.runTransaction(async (tx) => {
         const snap = await tx.get(ref);
         const cur = snap.data();
-        if (cur?.status === 'approved') return;
+        if (cur?.status === 'approved') return false;
+        if (cur?.status === 'denied') return true;
         if (cur?.status !== 'approving') fail('This request is no longer pending.', 409);
         tx.update(ref, { status: 'approved', territoryId: id, decidedAt: new Date(now()), decidedBy: actor.id, assignedPins: progress.changed });
+        return false;
       });
+      if (wasDenied) {
+        // The deny landed in the instant between the pre-check and the territory being created. The deny is the
+        // admin's decision, so take the area back with the same undo the app uses: pins return to their prior owner.
+        const territory = await db.collection('territories').doc(id).get();
+        if (territory.exists) {
+          await territoryV2(db, actor, { action: 'undo-assignment', requestId: randomUUID(), id, version: revision(territory) });
+        }
+        fail('This request was denied while it was being approved. The area was removed.', 409);
+      }
       return { id, status: 'approved' as const, territoryId: id, changed: progress.changed, done: true };
     } catch (error) {
       // Nothing was created (overlap, invalid polygon, ineligible rep): back to pending so it can be denied or retried.
@@ -268,8 +291,15 @@ export function createTerritoryRequestHandlers(deps: Deps) {
       if (!snap.exists) fail('This request no longer exists.', 404);
       const d = snap.data()!;
       if (d.status === 'denied') return { id, status: 'denied' as const, replayed: true };
-      if (d.status !== 'pending') fail(d.status === 'approved' ? 'This request was already approved.' : 'This request is being approved.', 409);
-      tx.update(ref, { status: 'denied', decidedAt: new Date(now()), decidedBy: actor.id, denyReason: reason });
+      if (d.status === 'approving') {
+        // Safe to deny only while nothing has been assigned yet. This read locks the territory doc, so an approval that
+        // begins at the same moment either sees "denied" (and stops or rolls back) or makes this deny refuse.
+        const started = await tx.get(db.collection('territories').doc(id));
+        if (started.exists) fail('This area is already being assigned. Let the approval finish, or undo it, before denying.', 409);
+      } else if (d.status !== 'pending') {
+        fail(d.status === 'approved' ? 'This request was already approved.' : 'This request is no longer pending.', 409);
+      }
+      tx.update(ref, { status: 'denied', decidedAt: new Date(now()), decidedBy: actor.id, denyReason: reason, claimedBy: null, claimedAtMs: null });
       return { id, status: 'denied' as const };
     });
   }
