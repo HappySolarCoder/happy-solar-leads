@@ -19,7 +19,7 @@ function mine(uid: string, over: Record<string, unknown> = {}) {
 }
 
 let env: RulesTestEnvironment;
-const as = (uid: string, provider = 'password') => env.authenticatedContext(uid, { firebase: { sign_in_provider: provider } }).firestore();
+const as = (uid: string, provider: 'password' | 'anonymous' = 'password') => env.authenticatedContext(uid, { firebase: { sign_in_provider: provider } }).firestore();
 
 before(async () => {
   env = await initializeTestEnvironment({ projectId: 'demo-territory-requests-rules', firestore: { rules: RULES } });
