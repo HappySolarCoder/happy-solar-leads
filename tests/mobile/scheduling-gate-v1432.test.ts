@@ -166,3 +166,37 @@ test("a non-owner's Send posts once, writes no contact field, and tells the rep 
   assert.match(env.text(), /Only the pin's owner can change contact details/);
   await env.unmount();
 });
+
+test("a demo/TEST account that sends successfully gets the demo note, no tel: link, and can Close the prompt", async () => {
+  const demo = { id: "demo-1", name: "Demo", role: "setter", email: "demo@happysolar.com", isTestAccount: true, team: "TEST" } as unknown as User;
+  const env = await mount({ outcomes: [{ status: "sent" }], rep: demo });
+  await env.send();
+  assert.equal(env.callLink(), null, "demo accounts never get a tel: link");
+  assert.match(env.text(), /Demo account: calls to the Scheduling Manager are disabled\./);
+  assert.match(env.text(), /Call the Scheduling Manager/);
+  const close = env.btn(/^Close$/);
+  assert.ok(close, "Close button on the prompt");
+  await env.click(close);
+  assert.equal(env.box.querySelector('[role="dialog"]'), null, "Close dismisses the prompt");
+  assert.match(env.text(), /Demo account: calls to the Scheduling Manager are disabled\./);
+  await env.unmount();
+});
+
+test("the call prompt appears after a confirmed send and not after a failed one; Close dismisses it and leaves the footer Call link", async () => {
+  const fail = await mount({ outcomes: [{ status: "ambiguous", message: "Not sure it arrived." }] });
+  await fail.send();
+  assert.equal(fail.box.querySelector('[role="dialog"]'), null);
+  await fail.unmount();
+
+  const ok = await mount({ outcomes: [{ status: "sent" }] });
+  await ok.send();
+  const dialog = ok.box.querySelector('[role="dialog"]');
+  assert.ok(dialog, "prompt opens on success");
+  assert.equal(ok.callLink()?.getAttribute("href"), "tel:+15550100123");
+  const close = ok.btn(/^Close$/);
+  assert.ok(close);
+  await ok.click(close);
+  assert.equal(ok.box.querySelector('[role="dialog"]'), null);
+  assert.equal(ok.callLink()?.getAttribute("href"), "tel:+15550100123", "footer Call remains after Close");
+  await ok.unmount();
+});
