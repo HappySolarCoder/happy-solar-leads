@@ -9,7 +9,6 @@ import {
 } from "../../app/empower/empowerBump";
 import { bandChoices, type EmpowerBumpPayload } from "../../app/empower/bumpLogic";
 import {
-  FALLBACK_SCHEDULING_MANAGER_PHONE,
   schedulingManagerTelDigits,
 } from "../../app/utils/schedulingManagerTel";
 
@@ -105,14 +104,14 @@ test("LeadDetail shows the existing tel: Scheduling Manager button only after a 
 });
 
 test("the post-bump call button reuses the existing tel: number and does not invent one or use App.openUrl", () => {
-  assert.equal(FALLBACK_SCHEDULING_MANAGER_PHONE, "(716) 272-9889");
-  assert.equal(schedulingManagerTelDigits(FALLBACK_SCHEDULING_MANAGER_PHONE), "7162729889");
+  // The shared helper has no built-in number: a blank setting hides the button on Bump and on Send Info alike.
+  assert.equal(schedulingManagerTelDigits(""), "");
+  assert.equal(schedulingManagerTelDigits("(716) 555-0100"), "7165550100");
 
   const button = read("app/components/SchedulingManagerCallButton.tsx");
-  assert.match(button, /FALLBACK_SCHEDULING_MANAGER_PHONE/);
-  assert.match(button, /schedulingManagerTelDigits/);
+  assert.match(button, /SCHEDULING_MANAGER_NO_NUMBER_NOTE/);
+  assert.match(button, /schedulingManagerTelHref\(phone\)/);
   assert.match(button, /getAdminSettingsAsync/);
-  assert.match(button, /const href = `tel:\$\{schedulingManagerTelDigits\(phone\)\}`/);
   assert.match(button, /href=\{href\}/);
   assert.match(button, /Native tel: keeps the iOS\/Android user gesture|plain href keeps the iOS\/Android user gesture/);
   assert.doesNotMatch(button, /from ['"]@capacitor\/app['"]|App\.openUrl\(/);
@@ -120,7 +119,8 @@ test("the post-bump call button reuses the existing tel: number and does not inv
   assert.doesNotMatch(button, /Browser\.open\(/);
 
   const modal = read("app/components/LeadEditorModal.tsx");
-  assert.match(modal, /tel:\$\{schedulingManagerTelDigits/);
+  assert.match(modal, /schedulingManagerTelHref\(schedulingManagerPhone\)/);
+  assert.match(modal, /href=\{schedulingManagerTel\}/);
   assert.match(modal, /Native tel: keeps the iOS user gesture/);
   assert.doesNotMatch(modal, /from ['"]@capacitor\/app['"]|App\.openUrl\(/);
 

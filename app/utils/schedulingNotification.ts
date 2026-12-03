@@ -1,4 +1,5 @@
 import { apiFetch } from './apiFetch';
+import { SEND_INTENT_HEADER } from './schedulingSendIntent';
 
 /** Server route. Native calls go through apiFetch to NEXT_PUBLIC_API_BASE_URL. */
 export const SCHEDULING_ROUTE_PATH = '/api/notifications/discord';
@@ -6,7 +7,7 @@ export const SCHEDULING_ROUTE_PATH = '/api/notifications/discord';
 export const SCHEDULING_API_ORIGIN = 'https://happy-solar-leads.vercel.app';
 
 export const AMBIGUOUS_SEND_MESSAGE =
-  "Couldn't confirm it was sent. Check with the scheduling manager before sending again.";
+  "Couldn't confirm it was sent. Tap Send Info again. It will not post twice.";
 export const NOT_CONFIGURED_MESSAGE =
   "Scheduling isn't set up on the server right now. Nothing was sent.";
 export const SIGN_IN_AGAIN_MESSAGE = 'Sign in again, then send.';
@@ -72,6 +73,8 @@ export interface SchedulingSendDeps {
   timeoutMs?: number;
   /** Remember a 403 for this account so Send stays disabled after a remount. */
   accountId?: string;
+  /** One key per send intent (see schedulingSendIntent). Sent as the Idempotency-Key header on every attempt. */
+  idempotencyKey?: string;
 }
 
 const blockedAccounts = new Set<string>();
@@ -254,6 +257,7 @@ async function deliver(
   payload: SchedulingPayload,
   token: string,
   timeoutMs: number,
+  idempotencyKey?: string,
 ): Promise<Delivery> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -269,6 +273,7 @@ async function deliver(
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
+        ...(idempotencyKey ? { [SEND_INTENT_HEADER]: idempotencyKey } : {}),
       },
       body: JSON.stringify(payload),
       signal: controller.signal,
@@ -288,7 +293,8 @@ async function finish(delivery: Delivery, accountId?: string): Promise<Schedulin
 /**
  * Posts a scheduling notification. The only automatic retry is one token refresh after 401,
  * because the server checks auth before it posts. 500, 502, timeouts, and network errors
- * are ambiguous and are never retried. 503 means the server is not configured and nothing was posted.
+ * are ambiguous and are not retried automatically; the user's next tap reuses the same idempotency key, so the
+ * server posts at most once. 503 means the server is not configured and nothing was posted.
  */
 export async function sendSchedulingNotification(
   payload: SchedulingPayload,
@@ -305,7 +311,7 @@ export async function sendSchedulingNotification(
   }
   if (!token) return signin();
 
-  const first = await deliver(post, payload, token, timeoutMs);
+  const first = await deliver(post, payload, token, timeoutMs, deps.idempotencyKey);
   if (first.kind === 'response' && first.response.status === 401) {
     let refreshed: string;
     try {
@@ -314,7 +320,7 @@ export async function sendSchedulingNotification(
       return signin();
     }
     if (!refreshed) return signin();
-    return finish(await deliver(post, payload, refreshed, timeoutMs), deps.accountId);
+    return finish(await deliver(post, payload, refreshed, timeoutMs, deps.idempotencyKey), deps.accountId);
   }
   return finish(first, deps.accountId);
 }
