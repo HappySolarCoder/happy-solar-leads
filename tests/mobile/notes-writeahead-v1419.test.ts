@@ -4,7 +4,7 @@ import { acceptDisposition, collapseLegacyNotesQueue, collapseNotesGroup, resetQ
 import { splitNotesAndContact } from "../../app/field/contactSave";
 import { commitDirectMutation, reportingPatch, type DirectCommitIo } from "../../app/field/directWrites";
 import { compareNotesSend, orderQueuedNotes } from "../../app/field/notesCoalesce";
-import { notesAfterConflict, rebaseNotes, trimEdgeBlankLines } from "../../app/field/notesRebase";
+import { notesAfterConflict, notesMergeExceedsLimit, rebaseNotes, trimEdgeBlankLines } from "../../app/field/notesRebase";
 import { NOTES_ACTION_AT_RETRY_MESSAGE, PHONE_CLOCK_NOTICE, SYNC_REASON } from "../../app/field/syncReasons";
 import { reopenDeniedParked, resetParkedReopenForTests } from "../../app/field/draftMigration";
 import { putDraft, readDrafts } from "../../app/field/deviceStore";
@@ -2093,45 +2093,49 @@ test("xCoOverLimit and xCoOverLimitDirect keep a 60k note and park the second", 
   assert.equal(record, firstText);
 });
 
-test("two notes older than 25 days on one lead both survive in saved order", async () => {
+test("two restamped notes older than 25 days keep the earlier note and hold the later one", async () => {
   resetLandedNotes();
   resetServerClockForTests();
   resetQueueSeqForTests();
   const old = Date.parse(at);
-  const first = note("old-a", "S\nAlpha", "S", {
+  const firstText = `S\n${"A".repeat(60_000)}`;
+  const secondText = `S\n${"B".repeat(60_000)}`;
+  const first = note("old-a", firstText, "S", {
     createdAt: new Date(old).toISOString(),
     queueSeq: 1,
   });
-  const second = note("old-b", "S\nBeta", "S", {
+  const second = note("old-b", secondText, "S", {
     createdAt: new Date(old + 2000).toISOString(),
     queueSeq: 2,
   });
-  assert.ok(second.createdAt > first.createdAt);
+  assert.ok(Date.parse(second.createdAt) - Date.parse(first.createdAt) >= 2000);
+  const origin = old + 40 * 24 * 60 * 60 * 1000;
+  assert.ok(origin - Date.parse(first.createdAt) > 25 * 24 * 60 * 60 * 1000);
+  assert.ok(notesMergeExceedsLimit([firstText, secondText], firstText));
   let rows = [first, second];
   const holder = { notes: "S" };
-  const origin = old + 40 * 24 * 60 * 60 * 1000;
-  const wall = Date.now();
-  const now = () => origin + (Date.now() - wall);
-  const sentAt: string[] = [];
+  let tick = 0;
+  const now = () => origin + (tick++ * 1000);
+  const savedAt = [first.createdAt, second.createdAt];
   await syncOutbox(outbox(() => rows, (next) => { rows = next; }, async (row) => {
-    assert.equal(row.createdAt < new Date(origin).toISOString(), true);
+    assert.ok(savedAt.includes(row.createdAt));
     await deliverFieldDispo(row, owner, {
       now,
       getToken: async () => "token",
       commit: async () => { throw Error("notes use the route"); },
       post: async (_path, init) => {
         const body = JSON.parse(String(init?.body)) as { notes?: string; actionAt?: string };
-        sentAt.push(body.actionAt || "");
+        assert.ok(Date.parse(body.actionAt || "") >= origin);
+        assert.equal(savedAt.includes(body.actionAt || ""), false);
         return routePost(holder)(_path, init);
       },
     });
   }, now));
-  assert.match(holder.notes, /Alpha/);
-  assert.match(holder.notes, /Beta/);
-  assert.ok(holder.notes.indexOf("Alpha") < holder.notes.indexOf("Beta"), holder.notes);
-  assert.equal(rows.length, 0);
-  assert.ok(sentAt.length >= 1);
-  assert.ok(Date.parse(sentAt[0]) > old + 25 * 24 * 60 * 60 * 1000);
+  assert.equal(holder.notes, firstText);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].notes, secondText);
+  assert.equal(rows[0].syncState, "parked");
+  assert.equal(rows[0].createdAt, second.createdAt);
 });
 
 function isQueued(row: PendingMutation): boolean {

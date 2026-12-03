@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { deliverEmpowerBump, EMPOWER_ALREADY_SENT_MESSAGE, empowerSubmitLabel, memoryEmpowerStorage, queuedDraftFor, resetEmpowerFlushForTests, storedEmpowerState } from "../../app/empower/empowerBump";
+import { deliverEmpowerBump, EMPOWER_ALREADY_SENT_MESSAGE, EMPOWER_MAYBE_SENT_MESSAGE, empowerSubmitLabel, memoryEmpowerStorage, queuedDraftFor, resetEmpowerFlushForTests, storedEmpowerState } from "../../app/empower/empowerBump";
 import type { EmpowerBumpPayload } from "../../app/empower/bumpLogic";
 
 function payload(patch: Partial<EmpowerBumpPayload> = {}): EmpowerBumpPayload {
@@ -97,7 +97,10 @@ test("a submit during an in-flight send does not create a second draft", async (
   const waited = await second;
   assert.equal(posts, 1);
   assert.equal(waited.status, "signin");
-  assert.equal(queuedDraftFor("rep-1", "door-1", storage)?.payload.name, "Ada");
+  assert.match(waited.message, /Your latest edits were not sent/);
+  assert.match(waited.message, /Sign in again/);
+  assert.equal(queuedDraftFor("rep-1", "door-1", storage)?.payload.name, "Bea");
+  assert.equal(queuedDraftFor("rep-1", "door-1", storage)?.draftId, "draft-race");
   assert.equal(storedEmpowerState("draft-race", storage, "rep-1"), "queued");
 });
 
@@ -152,7 +155,7 @@ test("an ambiguous in-flight send does not queue a second bump", async () => {
   release(json(500));
   await first;
   const waited = await second;
-  assert.equal(waited.message, EMPOWER_ALREADY_SENT_MESSAGE);
+  assert.equal(waited.message, EMPOWER_MAYBE_SENT_MESSAGE);
   assert.equal(posts, 1);
   const again = await deliverEmpowerBump(payload({ draftId: "draft-amb", name: "Ada" }), deps);
   assert.equal(again.status, "ambiguous");

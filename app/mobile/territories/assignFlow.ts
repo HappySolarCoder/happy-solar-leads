@@ -93,6 +93,26 @@ export function areaStaysUsable(hold: ScreenHold, areaId: string): boolean {
   return hold.areaId !== areaId;
 }
 
+export type AreaHoldMap = Record<string, { areaId: string; action: AreaOp; requestId: string }>;
+
+/** A hold is per area. Maple being held does not block Parkside. */
+export function areaBlocked(holds: AreaHoldMap, areaId: string): boolean {
+  return !!holds[areaId];
+}
+
+/** Still saving and Cancel while the request is in flight. Check only after that area is held. */
+export function savePanelChrome(input: { slow: boolean; busy: boolean; heldAction: AreaOp | null }): {
+  showCancel: boolean;
+  showCheck: boolean;
+  copy: string;
+} {
+  return {
+    showCancel: input.slow && input.busy,
+    showCheck: input.heldAction != null && !input.busy,
+    copy: input.heldAction ? unconfirmedAreaCopy(input.heldAction) : "",
+  };
+}
+
 /** The sheet X closes a locked new area without dropping its pending request. */
 export function closeDrawSheet(drawLocked: boolean): "hide" | "clear" {
   return drawLocked ? "hide" : "clear";
@@ -157,20 +177,20 @@ export function classifyAreaCheck(input: {
   action: AreaOp;
   targetUserId?: string;
   name?: string;
-}): "clear" | "retry" {
+}): "saved" | "missing" | "retry" {
   if (!input.ok) {
-    if (input.status === 404 || input.code === "not_found") return "clear";
+    if (input.status === 404 || input.code === "not_found") return input.action === "delete" ? "saved" : "missing";
     return "retry";
   }
   const area = areaFacts(input.body, input.areaId);
-  if (!area.found || area.archived) return "clear";
+  if (!area.found || area.archived) return input.action === "delete" ? "saved" : "missing";
   if (input.action === "delete") return "retry";
   if (input.action === "transfer") {
     const owner = area.userId || area.targetId;
-    if (input.targetUserId && owner === input.targetUserId) return "clear";
+    if (input.targetUserId && owner === input.targetUserId) return "saved";
     return "retry";
   }
-  if (input.name && area.name === input.name) return "clear";
+  if (input.name && area.name === input.name) return "saved";
   return "retry";
 }
 

@@ -19,8 +19,10 @@ import {
   isCheapVersionRead,
   measureTaps,
   planFinishPoll,
+  areaBlocked,
   areaStaysUsable,
   classifyAreaCheck,
+  savePanelChrome,
   closeDrawSheet,
   lockedRequestDecision,
   newAreaOpens,
@@ -47,6 +49,7 @@ import {
   raceTerritorySend,
   readTerritoryToken,
   shouldLockAfterError,
+  TERRITORY_STILL_SAVING_MS,
   type TerritoryTimers,
 } from "../../app/mobile/territories/territoryTransport";
 import {
@@ -458,14 +461,21 @@ test("a cancelled transfer does not lock the rest of the screen", () => {
     targetUserId: "jordan",
     body: { id: "maple", version: "2", archived: false, assignment: { targetId: "jordan", done: true } },
   });
-  assert.equal(confirmed, "clear");
+  assert.equal(confirmed, "saved");
   assert.equal(classifyAreaCheck({
     ok: false,
     status: 404,
     code: "not_found",
     areaId: "maple",
     action: "delete",
-  }), "clear");
+  }), "saved");
+  assert.equal(classifyAreaCheck({
+    ok: false,
+    status: 404,
+    code: "not_found",
+    areaId: "maple",
+    action: "transfer",
+  }), "missing");
   assert.equal(classifyAreaCheck({
     ok: true,
     areaId: "maple",
@@ -488,6 +498,25 @@ test("a cancelled transfer does not lock the rest of the screen", () => {
   assert.equal(toastWhenPollEnds(false).canUndo, false);
   assert.equal(toastWhenPollEnds(false).finishing, false);
   assert.equal(toastWhenPollEnds(true).canUndo, true);
+  const holds = { maple: { areaId: "maple", action: "transfer" as const, requestId: "req-maple" } };
+  assert.equal(areaBlocked(holds, "maple"), true);
+  assert.equal(areaBlocked(holds, "parkside"), false);
+  assert.equal(toastLabel("transfer", "Parkside West", "Taylor", 0), "Parkside West moved to Taylor");
+  assert.equal(canUndoAction("transfer", { undo: true }), true);
+  assert.equal(TERRITORY_STILL_SAVING_MS, 8_000);
+  const hanging = savePanelChrome({ slow: true, busy: true, heldAction: null });
+  assert.equal(hanging.showCancel, true);
+  assert.equal(hanging.showCheck, false);
+  const heldDelete = savePanelChrome({ slow: false, busy: false, heldAction: "delete" });
+  assert.equal(heldDelete.showCancel, false);
+  assert.equal(heldDelete.showCheck, true);
+  assert.equal(heldDelete.copy, "Couldn't confirm the delete.");
+  const workspace = readFileSync(path.join(root, "app/mobile/territories/TerritoryWorkspace.tsx"), "utf8");
+  const selectedPanel = workspace.slice(workspace.indexOf('className="rt-selected"'), workspace.indexOf('className="rt-reassign"'));
+  const bannerAt = selectedPanel.indexOf("stillSavingBanner()");
+  const checkAt = selectedPanel.indexOf(">Check<");
+  const actionsAt = selectedPanel.indexOf("rt-row-actions");
+  assert.ok(bannerAt >= 0 && checkAt > bannerAt && actionsAt > checkAt);
   const css = readFileSync(path.join(root, "app/mobile/mobile.css"), "utf8");
   assert.match(css, /\.raydar-mobile \.rt-shell button\.rt-danger \{[^}]*#B3261E/);
 });

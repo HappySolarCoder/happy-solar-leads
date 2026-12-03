@@ -98,6 +98,7 @@ export function formClosesAfterBump(outcome: EmpowerOutcome): boolean {
 
 export function empowerNotice(outcome: EmpowerOutcome): string {
   if (outcome.status === "sent") return outcome.message || "Empower bump sent. The door was saved.";
+  if (outcome.status === "ambiguous" && outcome.message === EMPOWER_MAYBE_SENT_MESSAGE) return outcome.message;
   if (outcome.status === "queued" || outcome.status === "ambiguous" || (outcome.status === "invalid" && outcome.conflict)) {
     return `${outcome.message} The door was saved.`;
   }
@@ -464,6 +465,13 @@ function sameBumpPayload(a: EmpowerBumpPayload, b: EmpowerBumpPayload) {
 
 export const EMPOWER_SENDING_LABEL = "Sending… wait for the result";
 export const EMPOWER_ALREADY_SENT_MESSAGE = "That Bump was already sent. Contact the scheduling manager to change it.";
+export const EMPOWER_MAYBE_SENT_MESSAGE = "This Bump may already have been sent. Contact the scheduling manager to change it.";
+
+/** The newer edits stayed on the phone. The reason is the office's, not a claim that they were sent. */
+export function empowerEditsNotSent(reason: string): string {
+  const why = reason.trim() || "The office did not accept the send.";
+  return `Your latest edits were not sent. ${why}`;
+}
 
 export function empowerSubmitLabel(sending: boolean): string {
   return sending ? EMPOWER_SENDING_LABEL : "Save Empower Bump";
@@ -474,14 +482,33 @@ export function empowerSubmitLabel(sending: boolean): string {
  * Sent and unconfirmed results discard the newer edits. A failure that keeps the
  * form open may replace the in-flight draft's payload.
  */
+function keepWaitingEdits(
+  latest: EmpowerBumpPayload,
+  original: EmpowerBumpPayload,
+  deps: EmpowerSendDeps,
+): void {
+  const storage = deps.storage ?? browserStorage();
+  const row = readDrafts(storage, deps.uid).find((item) => item.draftId === original.draftId);
+  const payload = { ...latest, draftId: original.draftId };
+  if (row) upsert(storage, deps.uid, { ...row, payload });
+  else upsert(storage, deps.uid, { draftId: original.draftId, state: "queued", payload, uid: deps.uid });
+}
+
 export function settleWaitingBump(
   latest: EmpowerBumpPayload,
   settled: EmpowerOutcome,
   original: EmpowerBumpPayload,
   deps: EmpowerSendDeps,
 ): EmpowerOutcome {
-  if (settled.status === "sent" || settled.status === "ambiguous") {
-    return { status: settled.status, message: EMPOWER_ALREADY_SENT_MESSAGE, attempted: true };
+  if (settled.status === "sent") {
+    return { status: "sent", message: EMPOWER_ALREADY_SENT_MESSAGE, attempted: true };
+  }
+  if (settled.status === "ambiguous") {
+    return { status: "ambiguous", message: EMPOWER_MAYBE_SENT_MESSAGE, attempted: true };
+  }
+  if (settled.status === "signin") {
+    keepWaitingEdits(latest, original, deps);
+    return { status: "signin", message: empowerEditsNotSent(settled.message), attempted: settled.attempted };
   }
   if (formClosesAfterBump(settled)) return settled;
   const storage = deps.storage ?? browserStorage();
