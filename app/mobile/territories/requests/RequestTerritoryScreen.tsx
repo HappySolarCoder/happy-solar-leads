@@ -5,10 +5,12 @@ import Link from "next/link";
 import { ArrowLeft, Check, Send, Undo2 } from "lucide-react";
 import type { TerritoryPoint } from "@/app/types/territory";
 import type { ManagedTerritory } from "@/app/utils/territoryManager";
-import { MAX_REQUEST_NAME, MAX_REQUEST_NOTE, validateRequestPolygon } from "@/app/utils/territoryRequests";
+import { MAX_REQUEST_NAME, MAX_REQUEST_NOTE } from "@/app/utils/territoryRequests";
 import PlaceSearch, { type Place } from "../PlaceSearch";
 import TerritorySheet from "../TerritorySheet";
+import { decideBoundary } from "../assignFlow";
 import { cornerCountLabel, rectangleCorners, type DrawingTool } from "../drawing";
+import { cachedOutlines, type TerritoryOutline } from "./outlines";
 import { isDeviceOnline } from "@/app/utils/connectivity";
 import type { RequestRecord, RequesterApi } from "./model";
 import { RequestSendError, beginAttempt, clearAttempt, defaultStore, isDefinitive, loadAttempt, requestErrorMessage } from "./requestSend";
@@ -27,10 +29,13 @@ export default function RequestTerritoryScreen({
   api,
   preview = false,
   backHref = "/mobile/more",
+  basemap = [],
 }: {
   api: RequesterApi;
   preview?: boolean;
   backHref?: string;
+  /** Other reps' areas. The live screen leaves this empty until a setter-safe route exists. */
+  basemap?: TerritoryOutline[];
 }) {
   const [tool, setTool] = useState<DrawingTool>("rectangle");
   const [points, setPoints] = useState<TerritoryPoint[]>([]);
@@ -44,6 +49,8 @@ export default function RequestTerritoryScreen({
   const [mine, setMine] = useState<RequestRecord[] | null>(null);
   const [listError, setListError] = useState("");
   const [selected, setSelected] = useState("");
+  const [overlapId, setOverlapId] = useState("");
+  const outlines = basemap.length ? basemap : cachedOutlines(api.uid);
   const [place, setPlace] = useState<Place | null>(null);
   // One id per drawn area, saved on the phone BEFORE the request goes out: a retry after a lost reply, a timeout, or
   // closing and reopening this screen reuses it and cannot create a second request.
@@ -100,20 +107,28 @@ export default function RequestTerritoryScreen({
     [mine]
   );
 
+  const reference = useMemo(
+    () => [
+      ...outlines.map((area) => ({ id: area.id, name: area.userName, polygon: area.polygon })),
+      ...mapAreas.map((area) => ({ id: area.id, name: area.name, polygon: area.polygon })),
+    ],
+    [outlines, mapAreas]
+  );
   function finish(next: TerritoryPoint[]) {
-    try {
-      if (next.length < 3) return;
-      setPoints(validateRequestPolygon(next));
-      setComplete(true);
-      setError("");
-      setCollapsed(false);
-    } catch (e) {
-      setPoints(next);
+    if (next.length < 3) return;
+    const decision = decideBoundary(next, reference);
+    setPoints(decision.points);
+    setOverlapId(decision.ok ? "" : decision.overlapId);
+    if (!decision.ok) {
       setTool("corners");
       setComplete(false);
-      setError(e instanceof Error ? e.message : "Redraw the boundary and try again.");
-      setCollapsed(false);
+      setError(decision.message);
+      setCollapsed(decision.overlapId ? false : true);
+      return;
     }
+    setComplete(true);
+    setError("");
+    setCollapsed(false);
   }
   function addPoint(p: TerritoryPoint) {
     if (complete || busy) return;
@@ -127,6 +142,7 @@ export default function RequestTerritoryScreen({
     setComplete(false);
     setError("");
     setNotice("");
+    setOverlapId("");
     setCollapsed(true);
   }
   async function send() {
@@ -134,7 +150,15 @@ export default function RequestTerritoryScreen({
     setError("");
     setNotice("");
     try {
-      const polygon = validateRequestPolygon(points);
+      const decision = decideBoundary(points, reference);
+      if (!decision.ok) {
+        setPoints(decision.points);
+        setOverlapId(decision.overlapId);
+        setComplete(false);
+        setError(decision.message);
+        return;
+      }
+      const polygon = decision.points;
       if (!name.trim()) throw new Error("Give this area a short name.");
       // Offline: say so before anything is saved or sent. The area stays on screen.
       if (!preview && !isDeviceOnline()) {
@@ -185,7 +209,7 @@ export default function RequestTerritoryScreen({
   }
 
   return (
-    <div className="rt-shell">
+    <div className="rt-shell rt-request">
       <header className="rt-header">
         <Link href={backHref} aria-label="Back">
           <ArrowLeft size={22} />
@@ -209,9 +233,27 @@ export default function RequestTerritoryScreen({
             candidates={NO_CANDIDATES}
             onPoint={addPoint}
             onEdit={finish}
+            overlapId={overlapId}
+            basemap={outlines.map((area) => ({
+              id: area.id,
+              name: area.userName,
+              userId: area.id,
+              userName: area.userName,
+              userColor: area.userColor,
+              polygon: area.polygon,
+              leadIds: [],
+              version: area.id,
+            }))}
             onSelect={setSelected}
           />
-          {!complete && (
+        </section>
+        <TerritorySheet
+          collapsed={collapsed || (!complete && tool === "freehand")}
+          onCollapse={(next) => {
+            if (!complete && tool === "freehand" && !next) return;
+            setCollapsed(next);
+          }}
+          lead={!complete ? (
             <div className="rt-map-drawing-tools">
               <div className="rt-draw-tools" role="group" aria-label="Boundary tool">
                 {([["rectangle", "Rectangle"], ["corners", "Corners"], ["freehand", "Draw"]] as const).map(([t, label]) => (
@@ -239,9 +281,9 @@ export default function RequestTerritoryScreen({
                 )}
               </div>
             </div>
-          )}
-        </section>
-        <TerritorySheet collapsed={collapsed} onCollapse={setCollapsed} title={complete ? "Send your request" : `Your requests${mine?.some((r) => r.status === "pending") ? ` · ${mine.filter((r) => r.status === "pending").length} pending` : ""}`}>
+          ) : null}
+          title={complete ? "Send your request" : `Your requests${mine?.some((r) => r.status === "pending") ? ` · ${mine.filter((r) => r.status === "pending").length} pending` : ""}`}
+        >
           {complete ? (
             <div className="rt-request-form">
               <div className="rt-boundary-summary">

@@ -75,6 +75,8 @@ type Props = {
   mapMessage?: string;
   /** True after the rep closes a boundary. One pan, then no automatic moves. */
   boundaryClosed?: boolean;
+  /** Other reps' areas. Outlines and owner names only. Never handles, never selectable. */
+  basemap?: ManagedTerritory[];
   onPanChange?: (pan: boolean) => void;
   onStatus?: (message: string) => void;
 };
@@ -342,6 +344,15 @@ export default function TerritoryMap(props: Props) {
   useEffect(() => {
     if (!overlays.current || !map.current) return;
     overlays.current.clearLayers();
+    (props.basemap || []).forEach((t) => {
+      if (t.polygon.length < 3 || !t.userName) return;
+      const polygon = L.polygon(
+        t.polygon.map((p) => [p.lat, p.lng]),
+        { color: t.userColor || "#476E88", weight: 2, fillOpacity: 0.12, interactive: false }
+      );
+      polygon.bindTooltip(t.userName, { permanent: true, direction: "center", className: "rt-owner-label", opacity: 1 });
+      overlays.current!.addLayer(polygon);
+    });
     props.territories.forEach((t) => {
       if (t.polygon.length < 3) return;
       const polygon = L.polygon(
@@ -378,7 +389,7 @@ export default function TerritoryMap(props: Props) {
       firstFit.current = true;
     }
     if (!props.selectedId) selectedFit.current = "";
-  }, [props.territories, props.selectedId, props.drawing, props.overlapId, inset]);
+  }, [props.territories, props.basemap, props.selectedId, props.drawing, props.overlapId, inset]);
   useEffect(() => {
     if (!draft.current) return;
     draft.current.clearLayers();

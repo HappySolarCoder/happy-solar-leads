@@ -2086,7 +2086,25 @@ button.rm-bloom-row { width:100%; border:0; background:transparent; color:inheri
   }
 }
 
-/* 14.39: the drawing hint sits below the top control row so Satellite + locate never cover it. */
+/* Request tools sit flush on the sheet. No gap, so the map stays as tall as the sheet allows. */
+@media (max-width: 900px) {
+  .raydar-mobile .rt-request .rt-sheet-motion { gap: 0; }
+  .raydar-mobile .rt-request .rt-sheet-motion .rt-map-drawing-tools {
+    width: 100%;
+    margin: 0;
+    border-radius: 16px 16px 0 0;
+    border-bottom: 0;
+    box-shadow: none;
+  }
+  .raydar-mobile .rt-request .rt-drawing-actions button { min-height: 44px; min-width: 44px; }
+  .raydar-mobile .rt-request .rt-drawing-actions button[aria-label="Undo corner"] { min-width: 64px; height: 44px; }
+  .raydar-mobile .rt-request .rt-request-send,
+  .raydar-mobile .rt-request .rt-boundary-summary button { min-height: 44px; }
+}
+.rt-owner-label { background: #fffcf5ee; border: 0; box-shadow: none; color: #304B5E; font-size: 12px; font-weight: 700; padding: 2px 6px; }
+.rt-owner-label::before { display: none; }
+
+/* 14.40: the drawing hint sits below the top control row so Satellite + locate never cover it. */
 @media (max-width: 900px) {
   /* Zoom buttons end at x=58 / y=102, Satellite + locate at y=56, Move map (freehand) at y=64..108. */
   .raydar-mobile .rt-drawing .rt-map-hint { top:64px; left:68px; right:12px; bottom:auto; margin:0 auto; max-width:min(420px, calc(100% - 80px)); pointer-events:none; }
