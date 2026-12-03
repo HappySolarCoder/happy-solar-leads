@@ -222,7 +222,7 @@ test("K7 the diff adds no sales role and leaves the gates and knock counter unto
     "app/field/areaGate.ts",
     "app/utils/proximityEnforcement.ts",
     "app/utils/gpsRule.ts",
-    "app/field/serverDispo.ts",
+    // 14.32 changes the notes wire stamp in serverDispo.ts. The sales-role scan below still covers that diff.
     "app/field/useFieldData.ts",
     "app/utils/knockCount.ts",
     "app/page.tsx",
@@ -651,16 +651,16 @@ test("D1-12 a closer knock on another rep's redacted pin counts once", () => {
   assert.equal(countKnocks([lead], DEFAULT_DISPOSITIONS, { userId: "closer-1", ledger }), 1);
 });
 
-test("V1 and V2 release 14.31 build 177 matches and the diff stays off the server", () => {
+test("V1 and V2 release 14.43 build 189 matches and the diff stays off the server", () => {
   const release = JSON.parse(read("app/mobile/_lib/release.json"));
-  assert.equal(release.version, "14.31");
-  assert.equal(release.build, 177);
+  assert.equal(release.version, "14.43");
+  assert.equal(release.build, 189);
   const project = read("ios/App/App.xcodeproj/project.pbxproj");
-  assert.deepEqual([...project.matchAll(/MARKETING_VERSION = ([0-9.]+);/g)].map((match) => match[1]), ["14.31", "14.31"]);
-  assert.deepEqual([...project.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((match) => match[1]), ["177", "177"]);
+  assert.deepEqual([...project.matchAll(/MARKETING_VERSION = ([0-9.]+);/g)].map((match) => match[1]), ["14.43", "14.43"]);
+  assert.deepEqual([...project.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((match) => match[1]), ["189", "189"]);
   const gradle = read("android/app/build.gradle");
-  assert.match(gradle, /versionName "14\.31"/);
-  assert.match(gradle, /versionCode 177\b/);
+  assert.match(gradle, /versionName "14\.43"/);
+  assert.match(gradle, /versionCode 189\b/);
   const hash = createHash("sha256").update(read("app/utils/knockCount.ts")).digest("hex");
   assert.equal(hash, KNOCK_COUNT_SHA);
   const names = changedNames();
@@ -671,7 +671,7 @@ test("V1 and V2 release 14.31 build 177 matches and the diff stays off the serve
     || name === "firestore.indexes.json"
     || name === "app/page.tsx"
     || name === "app/utils/knockCount.ts"
-    || (name.startsWith("ios/") && name !== "ios/App/App.xcodeproj/project.pbxproj")
-    || (name.startsWith("android/") && name !== "android/app/build.gradle");
+    || (name.startsWith("ios/") && name !== "ios/App/App.xcodeproj/project.pbxproj" && name !== "ios/App/CapApp-SPM/Package.swift")
+    || (name.startsWith("android/") && !["android/app/build.gradle", "android/app/capacitor.build.gradle", "android/capacitor.settings.gradle"].includes(name));
   for (const name of names) assert.equal(forbidden(name), false, name);
 });

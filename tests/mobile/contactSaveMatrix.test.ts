@@ -132,6 +132,7 @@ async function runSave(input: {
   const sync = () => syncOutbox({
     read: async () => rows,
     send: async (row) => deliverFieldDispo(row, actor, {
+      now: () => Date.parse(at),
       getToken: async () => "token",
       commit: async (mutation, user) => {
         commits += 1;

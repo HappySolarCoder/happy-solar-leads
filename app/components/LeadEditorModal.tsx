@@ -1,15 +1,15 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
+import { sendIntentsFor } from '@/app/utils/schedulingSendIntent';
 import { X, Phone, Save, Send } from 'lucide-react';
 import { Lead, User } from '@/app/types';
 import { NOTES_BLANK_MESSAGE, NOTES_TOO_LONG_MESSAGE, notesEditTooLong, parkedNotesNotice, phoneClockNotice, whitespaceNotesChange, type NotesLengthDraft } from '@/app/field/notesLimits';
 import { DIRECT_MOBILE_WRITES } from '@/app/field/directWrites';
-import { contactSaveFields, editorSavePatch, officeLeadSave } from './contactPatch';
+import { contactNotSavedMessage, contactSaveFields, editorSavePatch, officeLeadSave, skippedContactFields } from './contactPatch';
 import { isDeviceOnline } from '@/app/utils/connectivity';
-import {
+import { CONTACT_OWNER_ONLY_MESSAGE,
   CONTACT_NOT_SENT_MESSAGE,
-  CONTACT_OWNER_ONLY_MESSAGE,
   CONTACT_STILL_SAVING_MESSAGE,
   contactSaveDeniedError,
   finishSendInfo,
@@ -21,9 +21,14 @@ import { getAdminSettingsAsync } from '@/app/utils/adminSettings';
 import { cachedTerritoryIds } from '@/app/hooks/useTeamAreasOverlay';
 import { auth } from '@/app/utils/firebase';
 import {
-  FALLBACK_SCHEDULING_MANAGER_PHONE,
-  schedulingManagerTelDigits,
+  DEMO_SCHEDULING_MANAGER_NOTE,
+  SCHEDULING_MANAGER_NO_NUMBER_NOTE,
+  isDemoOrTestAccount,
+  schedulingManagerTelHref,
 } from '@/app/utils/schedulingManagerTel';
+import SchedulingManagerCallPrompt, {
+  shouldOpenSchedulingCallPrompt,
+} from '@/app/components/SchedulingManagerCallPrompt';
 import {
   AMBIGUOUS_SEND_MESSAGE,
   SIGN_IN_AGAIN_MESSAGE,
@@ -32,12 +37,19 @@ import {
   sendSchedulingNotification,
 } from '@/app/utils/schedulingNotification';
 
+const SAVED_MESSAGE = 'Your changes are saved.';
+const SAVED_NOT_SENT_MESSAGE = 'Your changes are saved, but the info was not sent.';
+const PENDING_FIELD_WORK_MESSAGE =
+  'Nothing was sent. This pin has pending field changes. Sync or review them in Field tools first, so the message never carries edits that were not saved.';
+
 interface LeadEditorModalProps {
   signedInRep?: User | null;
   beforeSend?: () => Promise<void>;
   saveLeadPatch?: (patch: Partial<Lead>) => Promise<void>;
   mobileMode?: boolean;
   pendingFieldWork?: boolean;
+  /** Test seam: the function that posts to the scheduling route. Production always uses sendSchedulingNotification. */
+  sendScheduling?: typeof sendSchedulingNotification;
   fieldContext?: string;
   onInfoSent?: () => Promise<void>;
   lead: Lead;
@@ -46,7 +58,7 @@ interface LeadEditorModalProps {
   onSave: () => void;
 }
 
-export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, signedInRep, fieldContext, onInfoSent, mobileMode = false, pendingFieldWork = false, saveLeadPatch, pendingDrafts }: LeadEditorModalProps) {
+export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, signedInRep, fieldContext, onInfoSent, mobileMode = false, pendingFieldWork = false, saveLeadPatch, pendingDrafts, sendScheduling = sendSchedulingNotification }: LeadEditorModalProps) {
   const [formData, setFormData] = useState({
     name: lead.name,
     address: lead.address,
@@ -61,6 +73,7 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
   const [isSaving, setIsSaving] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [infoSent, setInfoSent] = useState(false);
+  const [showCallPrompt, setShowCallPrompt] = useState(false);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [sendNotice, setSendNotice] = useState<string | null>(null);
   const [notesNotice, setNotesNotice] = useState<string | null>(null);
@@ -68,8 +81,12 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
   const [cooldownUntil, setCooldownUntil] = useState(0);
   const [now, setNow] = useState(0);
   const sendingRef = useRef(false);
+  const sendIntents = useRef(sendIntentsFor(signedInRep?.id || auth?.currentUser?.uid || '', lead.id));
   // Cached before the call tap. Reading this during the click must not await.
-  const [schedulingManagerPhone, setSchedulingManagerPhone] = useState(FALLBACK_SCHEDULING_MANAGER_PHONE);
+  // null while loading; '' when unset or denied. No fallback number: unset hides the Call button.
+  const [schedulingManagerPhone, setSchedulingManagerPhone] = useState<string | null>(null);
+  // The form as last saved by Send Info. A retry of an unchanged form does not save again.
+  const savedFormRef = useRef<string | null>(null);
   const accountId = signedInRep?.id || auth?.currentUser?.uid || '';
   const blockedForAccount = accountBlocked || schedulingBlockedFor(accountId);
 
@@ -85,10 +102,10 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
     async function loadSchedulingManagerPhone() {
       try {
         const settings = await getAdminSettingsAsync();
-        const phone = settings?.schedulingManagerPhone?.trim();
-        if (!cancelled && phone) setSchedulingManagerPhone(phone);
+        if (!cancelled) setSchedulingManagerPhone(settings?.schedulingManagerPhone?.trim() || '');
       } catch {
-        // Denied or offline: keep FALLBACK_SCHEDULING_MANAGER_PHONE. Do not disable Send.
+        // Denied or offline: no number is known, so the Call button stays hidden. Do not disable Send.
+        if (!cancelled) setSchedulingManagerPhone('');
       }
     }
 
@@ -158,7 +175,7 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
   };
 
   const handleSave = async () => {
-    if (mobileMode && pendingFieldWork) { alert('Sync or review this pin’s pending changes in Field tools before editing contact details. You can still send the scheduling information.'); return; }
+    if (mobileMode && pendingFieldWork) { alert('Sync or review this pin’s pending changes in Field tools before editing contact details or sending to the Scheduling Manager.'); return; }
     if (whitespaceNotesChange(lead.notes || '', formData.notes)) {
       setNotesNotice(NOTES_BLANK_MESSAGE);
       setIsSaving(true);
@@ -202,11 +219,21 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
     setSendNotice(null);
 
     try {
+      // Send never carries edits that were not saved. With pending field work the pin cannot be edited (Save Changes is
+      // blocked the same way), so Send waits for that work to sync or be reviewed instead of posting unsaved edits.
+      if (mobileMode && pendingFieldWork) {
+        setSendNotice(PENDING_FIELD_WORK_MESSAGE);
+        return;
+      }
       const built = buildSchedulingPayload(formData, lead, fieldContext);
       if (!built.ok) {
         alert(built.message);
         return;
       }
+      // Minted at tap time, before any await (user lookup, save, token). Same key for every retry of this send.
+      // Keyed by the signed-in account and this pin so a restart after an ambiguous send still reuses it.
+      sendIntents.current = sendIntentsFor(signedInRep?.id || auth?.currentUser?.uid || '', lead.id);
+      const idempotencyKey = sendIntents.current.begin(built.payload);
 
       let user = signedInRep || currentUser;
       if (!user) {
@@ -222,17 +249,36 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
         return;
       }
 
-      // Persist contact fields before the notification. Over-long notes are not part of that write.
-      // A rep who cannot write contact fields does not queue a contact draft. The form still posts.
+      // One tap saves, then sends. Same save as the old Save Changes button (persistEditor),
+      // so the lead patch is unchanged. A failed save stops here and nothing is posted.
+      // Over-long notes are not part of that write. A rep who cannot write contact fields
+      // does not queue a contact draft. The form still posts.
       const actor = signedInRep || currentUser;
+      const blankNotes = whitespaceNotesChange(lead.notes || '', formData.notes);
+      setNotesNotice(blankNotes ? NOTES_BLANK_MESSAGE : null);
       let notesBlocked = false;
-      try {
-        await persistEditor(notesTooLong, actor);
-      } catch (error) {
-        if ((error as Error).message === NOTES_TOO_LONG_MESSAGE) notesBlocked = true;
-        else if (!contactSaveDeniedError(error)) {
-          alert(`Changes could not be saved. ${(error as Error).message}`);
-          return;
+      let savedToPin = false;
+      const formKey = JSON.stringify(formData);
+      let skippedNote = '';
+      if (savedFormRef.current === formKey) {
+        // A retry after a failed send. These edits are already saved.
+        savedToPin = true;
+      } else {
+        setIsSaving(true);
+        try {
+          const saved = await persistEditor(notesTooLong || blankNotes, actor);
+          invalidateLeadsCache();
+          savedFormRef.current = formKey;
+          savedToPin = !saved.contactSkipped;
+          if (saved.contactSkipped) skippedNote = contactNotSavedMessage(skippedContactFields(lead, formData));
+        } catch (error) {
+          if ((error as Error).message === NOTES_TOO_LONG_MESSAGE) notesBlocked = true;
+          else if (!contactSaveDeniedError(error)) {
+            alert(`Changes could not be saved, so nothing was sent. ${(error as Error).message}`);
+            return;
+          }
+        } finally {
+          setIsSaving(false);
         }
       }
       const canWrite = mayWriteContact(
@@ -247,7 +293,15 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
         setSendNotice(NOTES_TOO_LONG_MESSAGE);
         return;
       }
+      const savedBeforeSend = savedToPin && canWrite;
 
+      // Tell the rep when the edits are saved but the post failed. Retry does not save again.
+      const savedNotice = (status: string, message: string): string => {
+        if (!savedBeforeSend) return message;
+        return status === 'ambiguous'
+          ? `${SAVED_MESSAGE} ${message}`
+          : `${SAVED_NOT_SENT_MESSAGE} ${message}`;
+      };
       let result: { posted: number; notice: string | null };
       let delivered = false;
       // Drafts already on screen. prepareSendInfo throws while one is still queued,
@@ -267,8 +321,9 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
           },
           post: async () => {
             // One attempt. An ambiguous response is never retried.
-            const outcome = await sendSchedulingNotification(built.payload, {
+            const outcome = await sendScheduling(built.payload, {
               accountId: uid,
+              idempotencyKey,
               getToken: async (forceRefresh) => {
                 const current = auth?.currentUser;
                 if (!current) throw new Error('signed-out');
@@ -277,22 +332,25 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
             });
             if (outcome.status === 'sent') {
               delivered = true;
+              sendIntents.current.complete();
               setInfoSent(true);
+              if (shouldOpenSchedulingCallPrompt('ok')) setShowCallPrompt(true);
               void onInfoSent?.().catch(() => {});
               return;
             }
             if (outcome.status === 'blocked') {
               setAccountBlocked(true);
-              setSendNotice(outcome.message);
+              setSendNotice(savedNotice(outcome.status, outcome.message));
               return;
             }
             if (outcome.status === 'rateLimited') {
               const until = Date.now() + outcome.retryAfterSec * 1000;
               setCooldownUntil(until);
               setNow(Date.now());
+              if (savedBeforeSend) setSendNotice(SAVED_NOT_SENT_MESSAGE);
               return;
             }
-            setSendNotice(outcome.message);
+            setSendNotice(savedNotice(outcome.status, outcome.message));
           },
         });
       } catch (error) {
@@ -308,6 +366,8 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
         throw error;
       }
       if ((delivered || result.posted === 0) && result.notice) setSendNotice(result.notice);
+      // A non-owner's contact edits are not written to the pin. Say which ones, so the rep is not left guessing.
+      if (skippedNote) setSendNotice((n) => (n ? `${n} ${skippedNote}` : skippedNote));
     } catch {
       // An ambiguous response is never retried.
       setSendNotice(AMBIGUOUS_SEND_MESSAGE);
@@ -317,7 +377,8 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
     }
   };
 
-  const schedulingManagerTel = `tel:${schedulingManagerTelDigits(schedulingManagerPhone)}`;
+  // Null when the configured number cannot be dialed. The link is hidden then.
+  const schedulingManagerTel = schedulingManagerPhone === null ? null : schedulingManagerTelHref(schedulingManagerPhone);
 
   return (
     <>
@@ -497,7 +558,7 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
 
           {/* Footer Actions */}
           <div className="sticky bottom-0 bg-white border-t border-[#E2E8F0] px-6 py-4 space-y-3">
-            {/* Save Button */}
+            {/* Save only: works for a blocked account or a rate-limit cooldown, where Send is disabled */}
             <button
               onClick={handleSave}
               disabled={isSaving || notesTooLong}
@@ -522,7 +583,7 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
                 className="w-full px-4 py-3 bg-[#FF5F5A] hover:bg-[#E54E49] text-white rounded-lg font-semibold transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
               >
                 <Send className="w-5 h-5" />
-                {isSending ? 'Sending...' : 'Send Info to Scheduling Manager'}
+                {isSaving ? 'Saving...' : isSending ? 'Sending...' : 'Send Info to Scheduling Manager'}
               </button>
             ) : (
               <>
@@ -538,24 +599,48 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
                 </div>
 
                 {/* Step 2: Call link (only shows after send).
-                    Native tel: keeps the iOS user gesture; do not await before navigation. */}
-                <a
-                  href={schedulingManagerTel}
-                  onClick={() => {
-                    setTimeout(() => {
-                      onClose();
-                    }, 500);
-                  }}
-                  className="w-full px-4 py-3 bg-[#48BB78] hover:bg-[#38A169] text-white rounded-lg font-semibold no-underline transition-colors flex items-center justify-center gap-2"
-                >
-                  <Phone className="w-5 h-5" />
-                  Call Scheduling Manager
-                </a>
+                    Native tel: keeps the iOS user gesture; do not await before navigation.
+                    It only opens the dialer, pre-filled. It never places the call. */}
+                {isDemoOrTestAccount(signedInRep || currentUser) ? (
+                  <p role="status" data-testid="scheduling-demo-note" className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-900 text-center">
+                    {DEMO_SCHEDULING_MANAGER_NOTE}
+                  </p>
+                ) : schedulingManagerTel ? (
+                  <a
+                    href={schedulingManagerTel}
+                    onClick={() => {
+                      setTimeout(() => {
+                        // Edits were saved by Send Info, so refresh the parent like Save Changes did.
+                        if (savedFormRef.current) onSave();
+                        else onClose();
+                      }, 500);
+                    }}
+                    className="w-full px-4 py-3 bg-[#48BB78] hover:bg-[#38A169] text-white rounded-lg font-semibold no-underline transition-colors flex items-center justify-center gap-2"
+                  >
+                    <Phone className="w-5 h-5" />
+                    Call Scheduling Manager
+                  </a>
+                ) : schedulingManagerPhone === null ? null : (
+                  <p role="status" className="text-sm text-center text-[#4A5568]">
+                    {SCHEDULING_MANAGER_NO_NUMBER_NOTE}
+                  </p>
+                )}
               </>
             )}
           </div>
         </div>
       </div>
+      <SchedulingManagerCallPrompt
+        open={showCallPrompt}
+        isDemo={isDemoOrTestAccount(signedInRep || currentUser)}
+        onClose={() => setShowCallPrompt(false)}
+        onDialed={() => {
+          setTimeout(() => {
+            if (savedFormRef.current) onSave();
+            else onClose();
+          }, 500);
+        }}
+      />
     </>
   );
 }

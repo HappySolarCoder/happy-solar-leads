@@ -110,6 +110,7 @@ test("V2: sync-report is posted at most once per session per failure kind, with 
     for (let i = 0; i < 5; i += 1) {
       await recordSyncEvent({ id: `event-${failure}-${i}`, userId: "rep", at: 1, draftId: `draft-${i}`, leadId: "lead-1", createdAt: at, state: "parked", parkedReason: SYNC_REASON.notesRejected, attempts: 1 });
       await reportParked("rep", {
+        now: () => Date.parse(at),
         session: true,
         probe: async () => { requests += 1; return 204; },
         post: async () => { requests += 1; return failure; },
@@ -122,7 +123,7 @@ test("V2: sync-report is posted at most once per session per failure kind, with 
   let probes = 0;
   for (let i = 0; i < 5; i += 1) {
     await recordSyncEvent({ id: `probe-${i}`, userId: "rep", at: 1, draftId: `probe-draft-${i}`, leadId: "lead-1", createdAt: at, state: "parked", parkedReason: SYNC_REASON.notesRejected, attempts: 1 });
-    await reportParked("rep", { session: true, probe: async () => { probes += 1; return 404; }, post: async () => { throw Error("never posts"); } });
+    await reportParked("rep", { now: () => Date.parse(at), session: true, probe: async () => { probes += 1; return 404; }, post: async () => { throw Error("never posts"); } });
   }
   assert.equal(probes, 1);
   resetSyncLogForTests();

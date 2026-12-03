@@ -123,6 +123,7 @@ async function delivered(draft: PendingMutation) {
   const posts: { path: string; body: string }[] = [];
   try {
     await deliverFieldDispo(draft, user, {
+      now: () => at.getTime(),
       getToken: async () => "token",
       commit: async () => { throw Object.assign(Error("direct"), { status: 500, code: "direct-not-used" }); },
       post: async (path, init) => {

@@ -184,7 +184,7 @@ async function mountForm(onSubmit: (payload: EmpowerBumpPayload) => Promise<Empo
     root,
     saveButton() {
       const found = [...document.querySelectorAll("button")].find((button) =>
-        /Save Empower Bump|Saving/.test(button.textContent || ""));
+        /Save Empower Bump|Sending… wait for the result/.test(button.textContent || ""));
       assert.ok(found instanceof HTMLButtonElement);
       return found;
     },
@@ -241,7 +241,7 @@ test("a hanging fetch times out, clears Saving, and keeps the draft from being r
   await step(() => {
     form.saveButton().click();
   });
-  assert.equal(form.saveButton().textContent?.includes("Saving"), true);
+  assert.equal(form.saveButton().textContent?.includes("Sending… wait for the result"), true);
   await new Promise((resolve) => setTimeout(resolve, 80));
   await step(() => {});
   assert.equal(posts, 1);

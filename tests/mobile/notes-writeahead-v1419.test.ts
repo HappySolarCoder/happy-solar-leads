@@ -4,12 +4,12 @@ import { acceptDisposition, collapseLegacyNotesQueue, collapseNotesGroup, resetQ
 import { splitNotesAndContact } from "../../app/field/contactSave";
 import { commitDirectMutation, reportingPatch, type DirectCommitIo } from "../../app/field/directWrites";
 import { compareNotesSend, orderQueuedNotes } from "../../app/field/notesCoalesce";
-import { notesAfterConflict, rebaseNotes, trimEdgeBlankLines } from "../../app/field/notesRebase";
+import { notesAfterConflict, notesMergeExceedsLimit, rebaseNotes, trimEdgeBlankLines } from "../../app/field/notesRebase";
 import { NOTES_ACTION_AT_RETRY_MESSAGE, PHONE_CLOCK_NOTICE, SYNC_REASON } from "../../app/field/syncReasons";
 import { reopenDeniedParked, resetParkedReopenForTests } from "../../app/field/draftMigration";
 import { putDraft, readDrafts } from "../../app/field/deviceStore";
 import { NOTES_MAX_CHARS, NOTES_OTHER_REP_MESSAGE, NOTES_TOO_LONG_MESSAGE, parkedNotesNotice, phoneClockNotice } from "../../app/field/notesLimits";
-import { SERVER_DISPO_SLOW_RETRY_MS, deliverFieldDispo, postFieldDispo, resetServerClockForTests } from "../../app/field/serverDispo";
+import { SERVER_DISPO_SLOW_RETRY_MS, deliverFieldDispo, postFieldDispo, resetLandedNotes, resetServerClockForTests } from "../../app/field/serverDispo";
 import { syncOutbox } from "../../app/field/syncOutbox";
 import type { PendingMutation } from "../../app/field/types";
 import type { User } from "../../app/types";
@@ -515,6 +515,7 @@ test("a rejected clear then an edit does not append the note twice", async () =>
     await syncOutbox({
       read: async () => rows,
       send: async (row) => deliverFieldDispo(row, actor, {
+        now: () => Date.parse(at),
         getToken: async () => "token",
         commit: async () => { throw Error("notes use the route"); },
         post: async (_path, init) => {
@@ -1956,6 +1957,7 @@ test("xJOldActionAt refreshes a 31-day actionAt and leaves a parked one alone", 
       const seenAt: string[] = [];
       await syncOutbox(outbox(() => rows, (next) => { rows = next; }, async (row) => {
         await deliverFieldDispo(row, actor, {
+          now: () => Date.parse(at),
           getToken: async () => "token",
           commit: async () => { throw Error("notes use the route"); },
           post: async (_path, init) => {
@@ -2019,6 +2021,7 @@ test("xJOldActionAt refreshes a 31-day actionAt and leaves a parked one alone", 
     const seenAt: string[] = [];
     await syncOutbox(outbox(() => rows, (next) => { rows = next; }, async (row) => {
       await deliverFieldDispo(row, owner, {
+        now: () => Date.parse(at),
         getToken: async () => "token",
         commit: async () => { throw Error("notes use the route"); },
         post: async (_path, init) => {
@@ -2040,6 +2043,7 @@ test("xCoOverLimit and xCoOverLimitDirect keep a 60k note and park the second", 
   const firstText = "A".repeat(60_000);
   const secondText = "B".repeat(60_000);
   assert.ok(firstText.length + secondText.length > NOTES_MAX_CHARS);
+  resetLandedNotes();
   resetQueueSeqForTests();
   const first = acceptDisposition([], note("sixty-a", firstText, "S"));
   const second = acceptDisposition([first], note("sixty-b", secondText, "S", {
@@ -2049,8 +2053,12 @@ test("xCoOverLimit and xCoOverLimitDirect keep a 60k note and park the second", 
   assert.deepEqual(supersededNotesIds([first], second), []);
   let rows = [first, second];
   const holder = { notes: "S" };
+  const origin = Date.parse(at) + 40 * 24 * 60 * 60 * 1000;
+  const wall = Date.now();
+  const now = () => origin + (Date.now() - wall);
   await syncOutbox(outbox(() => rows, (next) => { rows = next; }, async (row) => {
     await deliverFieldDispo(row, owner, {
+      now,
       getToken: async () => "token",
       commit: async () => { throw Error("notes use the route"); },
       post: async (_path, init) => {
@@ -2059,7 +2067,7 @@ test("xCoOverLimit and xCoOverLimitDirect keep a 60k note and park the second", 
         return routePost(holder)(_path, init);
       },
     });
-  }));
+  }, now));
   assert.equal(holder.notes, firstText);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].notes, secondText);
@@ -2083,6 +2091,51 @@ test("xCoOverLimit and xCoOverLimitDirect keep a 60k note and park the second", 
     (error: Error) => error.message === NOTES_TOO_LONG_MESSAGE,
   );
   assert.equal(record, firstText);
+});
+
+test("two restamped notes older than 25 days keep the earlier note and hold the later one", async () => {
+  resetLandedNotes();
+  resetServerClockForTests();
+  resetQueueSeqForTests();
+  const old = Date.parse(at);
+  const firstText = `S\n${"A".repeat(60_000)}`;
+  const secondText = `S\n${"B".repeat(60_000)}`;
+  const first = note("old-a", firstText, "S", {
+    createdAt: new Date(old).toISOString(),
+    queueSeq: 1,
+  });
+  const second = note("old-b", secondText, "S", {
+    createdAt: new Date(old + 2000).toISOString(),
+    queueSeq: 2,
+  });
+  assert.ok(Date.parse(second.createdAt) - Date.parse(first.createdAt) >= 2000);
+  const origin = old + 40 * 24 * 60 * 60 * 1000;
+  assert.ok(origin - Date.parse(first.createdAt) > 25 * 24 * 60 * 60 * 1000);
+  assert.ok(notesMergeExceedsLimit([firstText, secondText], firstText));
+  let rows = [first, second];
+  const holder = { notes: "S" };
+  let tick = 0;
+  const now = () => origin + (tick++ * 1000);
+  const savedAt = [first.createdAt, second.createdAt];
+  await syncOutbox(outbox(() => rows, (next) => { rows = next; }, async (row) => {
+    assert.ok(savedAt.includes(row.createdAt));
+    await deliverFieldDispo(row, owner, {
+      now,
+      getToken: async () => "token",
+      commit: async () => { throw Error("notes use the route"); },
+      post: async (_path, init) => {
+        const body = JSON.parse(String(init?.body)) as { notes?: string; actionAt?: string };
+        assert.ok(Date.parse(body.actionAt || "") >= origin);
+        assert.equal(savedAt.includes(body.actionAt || ""), false);
+        return routePost(holder)(_path, init);
+      },
+    });
+  }, now));
+  assert.equal(holder.notes, firstText);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].notes, secondText);
+  assert.equal(rows[0].syncState, "parked");
+  assert.equal(rows[0].createdAt, second.createdAt);
 });
 
 function isQueued(row: PendingMutation): boolean {
@@ -2134,8 +2187,9 @@ function outbox(
   read: () => PendingMutation[],
   store: (rows: PendingMutation[]) => void,
   send: (row: PendingMutation) => Promise<void>,
-  now = Date.parse(at),
+  now: number | (() => number) = Date.parse(at),
 ) {
+  const clock = typeof now === "function" ? now : () => now;
   return {
     read: async () => read(),
     send,
@@ -2146,7 +2200,7 @@ function outbox(
     insert: async (row: PendingMutation) => { store([...read(), row]); },
     report: async () => {},
     active: () => true,
-    now: () => now,
+    now: clock,
     random: () => 0,
   };
 }

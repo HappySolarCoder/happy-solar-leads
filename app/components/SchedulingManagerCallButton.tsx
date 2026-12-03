@@ -4,16 +4,29 @@ import { useEffect, useState } from 'react';
 import { Phone } from 'lucide-react';
 import { getAdminSettingsAsync } from '@/app/utils/adminSettings';
 import {
-  FALLBACK_SCHEDULING_MANAGER_PHONE,
-  schedulingManagerTelDigits,
+  SCHEDULING_MANAGER_NO_NUMBER_NOTE,
+  schedulingManagerTelHref,
 } from '@/app/utils/schedulingManagerTel';
 
 /**
  * The same tel: Call Scheduling Manager control used after Send Info.
  * A plain href keeps the iOS/Android user gesture; do not await before navigation.
- * Capacitor does not need a plugin URL opener for tel links — the existing WKWebView / Android
- * WebView handling of this link is what LeadEditorModal already ships.
+ * There is no fallback number: an empty or undialable setting hides the button and shows a note.
  */
+/** If the settings read hangs, show the not-set note rather than a blank gap. */
+export const SETTINGS_READ_TIMEOUT_MS = 8_000;
+
+/** Resolves to fallback when `promise` takes longer than `timeoutMs` or rejects. */
+export function fallbackOnTimeout<T>(promise: Promise<T>, fallback: T, timeoutMs = SETTINGS_READ_TIMEOUT_MS): Promise<T> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), timeoutMs);
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      () => { clearTimeout(timer); resolve(fallback); },
+    );
+  });
+}
+
 export default function SchedulingManagerCallButton({
   className,
   onDialed,
@@ -21,24 +34,29 @@ export default function SchedulingManagerCallButton({
   className?: string;
   onDialed?: () => void;
 }) {
-  const [phone, setPhone] = useState(FALLBACK_SCHEDULING_MANAGER_PHONE);
+  // null while the setting loads, so the note does not flash before the number arrives.
+  const [phone, setPhone] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    void getAdminSettingsAsync()
-      .then((settings) => {
-        const next = settings?.schedulingManagerPhone?.trim();
-        if (!cancelled && next) setPhone(next);
-      })
-      .catch(() => {
-        // Denied or offline: keep the fallback number. Do not invent a different one.
-      });
+    // Denied, offline, or hung: no number is known, so the note is shown instead of a blank gap.
+    void fallbackOnTimeout(getAdminSettingsAsync(), null).then((settings) => {
+      if (!cancelled) setPhone(settings?.schedulingManagerPhone?.trim() || '');
+    });
     return () => {
       cancelled = true;
     };
   }, []);
 
-  const href = `tel:${schedulingManagerTelDigits(phone)}`;
+  if (phone === null) return null;
+  const href = schedulingManagerTelHref(phone);
+  if (!href) {
+    return (
+      <p role="status" className="mt-3 text-sm text-center text-[#4A5568]">
+        {SCHEDULING_MANAGER_NO_NUMBER_NOTE}
+      </p>
+    );
+  }
   return (
     <a
       href={href}

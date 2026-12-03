@@ -165,6 +165,12 @@ export type FieldMutation = {
   leadId: string;
   createdAt: string;
   /**
+   * Wire-only actionAt for a notes send whose saved time is too old or too far
+   * ahead. Queue order, landedBefore, and conflict checks keep createdAt.
+   * Never copied onto the lead and never used as history.
+   */
+  sentActionAt?: string;
+  /**
    * Device queue only. Monotonic per account, assigned when the draft is queued.
    * Same-millisecond saves sort by this, not by the random id. Absent on drafts
    * queued before this build; those still sort by createdAt. Never sent.

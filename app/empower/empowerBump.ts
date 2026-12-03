@@ -30,7 +30,7 @@ const MAX_RETRY_AFTER_SEC = 86_400;
 type Attempted = { attempted: boolean };
 
 export type EmpowerOutcome =
-  | ({ status: "sent" } & Attempted)
+  | ({ status: "sent"; message?: string } & Attempted)
   | ({ status: "queued"; message: string } & Attempted)
   | ({ status: "signin"; message: string } & Attempted)
   | ({ status: "invalid"; message: string; conflict?: boolean; fresh?: boolean; replayed?: boolean } & Attempted)
@@ -71,7 +71,8 @@ type Delivery =
   | { kind: "error"; error: unknown }
   | { kind: "response"; response: Response };
 
-const inflight = new Set<string>();
+const inflight = new Map<string, Promise<EmpowerOutcome>>();
+const inflightPayload = new Map<string, EmpowerBumpPayload>();
 
 /**
  * Call Scheduling Manager (tel:) is offered only after a confirmed office send.
@@ -96,7 +97,8 @@ export function formClosesAfterBump(outcome: EmpowerOutcome): boolean {
 }
 
 export function empowerNotice(outcome: EmpowerOutcome): string {
-  if (outcome.status === "sent") return "Empower bump sent. The door was saved.";
+  if (outcome.status === "sent") return outcome.message || "Empower bump sent. The door was saved.";
+  if (outcome.status === "ambiguous" && outcome.message === EMPOWER_MAYBE_SENT_MESSAGE) return outcome.message;
   if (outcome.status === "queued" || outcome.status === "ambiguous" || (outcome.status === "invalid" && outcome.conflict)) {
     return `${outcome.message} The door was saved.`;
   }
@@ -133,6 +135,7 @@ export function memoryEmpowerStorage(): Pick<Storage, "getItem" | "setItem"> {
 
 export function resetEmpowerFlushForTests(): void {
   inflight.clear();
+  inflightPayload.clear();
 }
 
 function browserStorage(): Pick<Storage, "getItem" | "setItem"> | undefined {
@@ -242,6 +245,22 @@ export function storedEmpowerState(
   uid: string,
 ): DraftState | null {
   return readDrafts(storage, uid).find((row) => row.draftId === draftId)?.state ?? null;
+}
+
+/**
+ * The queued draft for this rep and door, newest if several were stored.
+ * Sent, ambiguous, and rejected drafts are not reused.
+ */
+export function queuedDraftFor(
+  uid: string | undefined,
+  leadId: string,
+  storage?: Pick<Storage, "getItem" | "setItem">,
+) {
+  if (!uid || !leadId) return null;
+  const matches = readDrafts(storage ?? browserStorage(), uid).filter(
+    (row) => row.state === "queued" && row.payload.leadId === leadId,
+  );
+  return matches.length ? matches[matches.length - 1] : null;
 }
 
 /** Queued office calls for this rep and door. Ambiguous drafts are not pending. */
@@ -440,18 +459,89 @@ function remember(
  * Timeout, a drop after send, and a 5xx other than 503 are ambiguous and are never retried.
  * 400 and 409 are terminal: shown once, not queued.
  */
+function sameBumpPayload(a: EmpowerBumpPayload, b: EmpowerBumpPayload) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+export const EMPOWER_SENDING_LABEL = "Sending… wait for the result";
+export const EMPOWER_ALREADY_SENT_MESSAGE = "That Bump was already sent. Contact the scheduling manager to change it.";
+export const EMPOWER_MAYBE_SENT_MESSAGE = "This Bump may already have been sent. Contact the scheduling manager to change it.";
+
+/** The newer edits stayed on the phone. The reason is the office's, not a claim that they were sent. */
+export function empowerEditsNotSent(reason: string): string {
+  const why = reason.trim() || "The office did not accept the send.";
+  return `Your latest edits were not sent. ${why}`;
+}
+
+export function empowerSubmitLabel(sending: boolean): string {
+  return sending ? EMPOWER_SENDING_LABEL : "Save Empower Bump";
+}
+
+/**
+ * A second submit while this door's send is in flight does not create another draft.
+ * Sent and unconfirmed results discard the newer edits. A failure that keeps the
+ * form open may replace the in-flight draft's payload.
+ */
+function keepWaitingEdits(
+  latest: EmpowerBumpPayload,
+  original: EmpowerBumpPayload,
+  deps: EmpowerSendDeps,
+): void {
+  const storage = deps.storage ?? browserStorage();
+  const row = readDrafts(storage, deps.uid).find((item) => item.draftId === original.draftId);
+  const payload = { ...latest, draftId: original.draftId };
+  if (row) upsert(storage, deps.uid, { ...row, payload });
+  else upsert(storage, deps.uid, { draftId: original.draftId, state: "queued", payload, uid: deps.uid });
+}
+
+export function settleWaitingBump(
+  latest: EmpowerBumpPayload,
+  settled: EmpowerOutcome,
+  original: EmpowerBumpPayload,
+  deps: EmpowerSendDeps,
+): EmpowerOutcome {
+  if (settled.status === "sent") {
+    return { status: "sent", message: EMPOWER_ALREADY_SENT_MESSAGE, attempted: true };
+  }
+  if (settled.status === "ambiguous") {
+    return { status: "ambiguous", message: EMPOWER_MAYBE_SENT_MESSAGE, attempted: true };
+  }
+  if (settled.status === "signin") {
+    keepWaitingEdits(latest, original, deps);
+    return { status: "signin", message: empowerEditsNotSent(settled.message), attempted: settled.attempted };
+  }
+  if (formClosesAfterBump(settled)) return settled;
+  const storage = deps.storage ?? browserStorage();
+  const row = readDrafts(storage, deps.uid).find((item) => item.draftId === original.draftId);
+  const payload = { ...latest, draftId: original.draftId };
+  if (row) {
+    upsert(storage, deps.uid, { ...row, payload });
+  } else if (!sameBumpPayload(latest, original)) {
+    upsert(storage, deps.uid, { draftId: original.draftId, state: "queued", payload, uid: deps.uid });
+  }
+  return settled;
+}
+
 export async function deliverEmpowerBump(
   payload: EmpowerBumpPayload,
   deps: EmpowerSendDeps,
 ): Promise<EmpowerOutcome> {
   if (!deps.uid) return signin(false);
-  const lock = `${deps.uid}:${payload.draftId}`;
-  if (inflight.has(lock)) return { status: "queued", message: EMPOWER_QUEUED_MESSAGE, attempted: false };
-  inflight.add(lock);
+  const lock = `${deps.uid}:${payload.leadId}`;
+  const running = inflight.get(lock);
+  if (running) {
+    const original = inflightPayload.get(lock) ?? payload;
+    const settled = await running;
+    return settleWaitingBump(payload, settled, original, deps);
+  }
+  const run = sendEmpowerBump(payload, deps);
+  inflight.set(lock, run);
+  inflightPayload.set(lock, payload);
   try {
-    return await sendEmpowerBump(payload, deps);
+    return await run;
   } finally {
     inflight.delete(lock);
+    inflightPayload.delete(lock);
   }
 }
 

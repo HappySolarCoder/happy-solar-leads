@@ -57,7 +57,16 @@ function statusOf(error: unknown) {
   return typeof status === 'number' ? status : undefined;
 }
 
+export function territoryErrorCode(error: unknown) {
+  if (!error || typeof error !== 'object') return undefined;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'string' && code ? code : undefined;
+}
+
+/** Prefer a stable `code` when the server sends one. The 14.31 strings stay the fallback. */
 export function backgroundAssignmentUnavailable(error: unknown) {
+  const code = territoryErrorCode(error);
+  if (code) return code === 'unknown_action' || code === 'background_unavailable';
   const message = error instanceof Error ? error.message : '';
   const status = statusOf(error);
   return (status === 400 && message === 'Unknown territory action.')
@@ -65,6 +74,8 @@ export function backgroundAssignmentUnavailable(error: unknown) {
 }
 
 function sameRequestConflict(error: unknown) {
+  const code = territoryErrorCode(error);
+  if (code) return code === 'request_conflict';
   return statusOf(error) === 409
     && error instanceof Error
     && error.message === 'This request was already used for another assignment.';
@@ -78,16 +89,25 @@ function boundarySentence(kind: 'create' | 'transfer') {
   return kind === 'create' ? 'Your drawing is unchanged.' : 'The boundary was not changed.';
 }
 
+function annotate(error: Error, source: unknown) {
+  const status = statusOf(source);
+  const code = territoryErrorCode(source);
+  const ambiguous = !!source && typeof source === 'object' && (source as { ambiguous?: unknown }).ambiguous === true;
+  if (typeof status === 'number') Object.assign(error, { status });
+  if (code) Object.assign(error, { code });
+  if (ambiguous) Object.assign(error, { ambiguous: true });
+  return error;
+}
+
 function rethrow(error: unknown, kind: 'create' | 'transfer', sent: boolean): never {
   const status = statusOf(error);
   const message = error instanceof Error ? error.message : 'Please try again.';
-  const ambiguous = sent && status !== 400 && status !== 401 && status !== 403;
+  const flagged = !!error && typeof error === 'object' && (error as { ambiguous?: unknown }).ambiguous === true;
+  const ambiguous = flagged || (sent && status !== 400 && status !== 401 && status !== 403);
   if (ambiguous || /unchanged|not changed|already exists|refresh your list|refresh before/i.test(message)) {
-    throw error instanceof Error ? error : new Error(message);
+    throw annotate(error instanceof Error ? error : new Error(message), error);
   }
-  const next = new Error(`${message} ${boundarySentence(kind)}`);
-  if (status) Object.assign(next, { status });
-  throw next;
+  throw annotate(new Error(`${message} ${boundarySentence(kind)}`), error);
 }
 
 function pauseMessage(changed: number) {
