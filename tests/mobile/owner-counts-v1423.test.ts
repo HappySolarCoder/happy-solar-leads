@@ -529,18 +529,18 @@ test("resume requeues only owned_by_other, once an hour, per account, under the 
   assert.equal(send.indexOf("settleCountedOnly") < send.indexOf("acknowledgeMobileLead(actor"), true);
 });
 
-test("release 14.38 build 184 is wired and knockCount.ts is unchanged", () => {
+test("release 14.39 build 185 is wired and knockCount.ts is unchanged", () => {
   const hash = createHash("sha256").update(readFileSync(path.join(root, "app/utils/knockCount.ts"))).digest("hex");
   assert.equal(hash, "a00be3335708b5b54605b08f11bd37fb9fa5ada20e3c0cb428d57b58bf1dd226");
-  assert.equal(release.version, "14.38");
-  assert.equal(release.build, 184);
+  assert.equal(release.version, "14.39");
+  assert.equal(release.build, 185);
   const project = read("ios/App/App.xcodeproj/project.pbxproj");
-  assert.deepEqual([...project.matchAll(/MARKETING_VERSION = ([0-9.]+);/g)].map((match) => match[1]), ["14.38", "14.38"]);
-  assert.deepEqual([...project.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((match) => match[1]), ["184", "184"]);
+  assert.deepEqual([...project.matchAll(/MARKETING_VERSION = ([0-9.]+);/g)].map((match) => match[1]), ["14.39", "14.39"]);
+  assert.deepEqual([...project.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((match) => match[1]), ["185", "185"]);
   const gradle = read("android/app/build.gradle");
-  assert.match(gradle, /versionName "14\.38"/);
-  assert.match(gradle, /versionCode 184\b/);
-  assert.match(read("tests/mobile/silent-sync-v1418.test.ts"), /X-Raydar-Build"\], "184"/);
+  assert.match(gradle, /versionName "14\.39"/);
+  assert.match(gradle, /versionCode 185\b/);
+  assert.match(read("tests/mobile/silent-sync-v1418.test.ts"), /X-Raydar-Build"\], "185"/);
   for (const file of [
     "app/mobile/_lib/ownerCounts.ts",
     "app/field/useFieldData.ts",

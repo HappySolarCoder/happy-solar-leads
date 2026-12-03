@@ -77,6 +77,7 @@ function screen() {
   let hang = true;
   let assignmentPending = false;
   let landedTarget = "";
+  const assignmentIds = new Map<string, string>();
   let missing = new Set<string>();
   const sent: Sent[] = [];
   const request = ((body, options) => {
@@ -92,8 +93,12 @@ function screen() {
         archived: false,
         userId: found.userId,
         name: found.name,
-        assignment: { targetId: landedTarget || found.userId, done: !assignmentPending },
+        // Like the server, the assignment record carries the id of the request that started it.
+        assignment: { id: assignmentIds.get(found.id), targetId: landedTarget || found.userId, done: !assignmentPending },
       });
+    }
+    if (body?.action === "begin-assignment" && body.kind === "transfer" && typeof body.requestId === "string") {
+      assignmentIds.set(String(body.id), body.requestId);
     }
     if (!body) {
       return Promise.resolve({

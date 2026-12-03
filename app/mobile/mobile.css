@@ -2085,3 +2085,14 @@ button.rm-bloom-row { width:100%; border:0; background:transparent; color:inheri
     margin: 0 12px;
   }
 }
+
+/* 14.39: the drawing hint sits below the top control row so Satellite + locate never cover it. */
+@media (max-width: 900px) {
+  /* Zoom buttons end at x=58 / y=102, Satellite + locate at y=56, Move map (freehand) at y=64..108. */
+  .raydar-mobile .rt-drawing .rt-map-hint { top:64px; left:68px; right:12px; bottom:auto; margin:0 auto; max-width:min(420px, calc(100% - 80px)); pointer-events:none; }
+  .raydar-mobile .rt-drawing .rt-map-hint.is-freehand { top:116px; }
+}
+/* 14.39: the overlap message carries its own Redraw action. */
+.raydar-mobile .rt-sheet-alert-row { display:flex; align-items:center; gap:8px; margin:0 0 12px; }
+.raydar-mobile .rt-sheet-content .rt-sheet-alert-row .rt-sheet-alert { flex:1; min-width:0; margin:0; }
+.raydar-mobile .rt-shell .rt-sheet-alert-row .rt-overlap-redraw { flex:none; min-height:44px; padding:0 14px; font-weight:700; }

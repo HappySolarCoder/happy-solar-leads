@@ -130,23 +130,35 @@ export function retryRequestId(pendingId: string | null, unknown: boolean, mint:
   return { id: mint(), minted: true };
 }
 
+type AssignmentRecord = { targetId?: unknown; id?: unknown; done?: unknown } | null | undefined;
+function assignmentFacts(assignment: AssignmentRecord) {
+  return {
+    targetId: typeof assignment?.targetId === "string" ? assignment.targetId : "",
+    assignmentId: typeof assignment?.id === "string" ? assignment.id : "",
+    // Only an explicit done:true counts. A missing flag is not proof the pins moved.
+    assignmentDone: assignment?.done === true,
+  };
+}
+
 function areaFacts(body: unknown, areaId: string): {
   found: boolean;
   archived: boolean;
   userId: string;
   name: string;
   targetId: string;
+  assignmentId: string;
+  assignmentDone: boolean;
 } {
   const probe = versionProbe(body, areaId);
   if (!body || typeof body !== "object") {
-    return { found: probe.found, archived: probe.archived, userId: "", name: "", targetId: "" };
+    return { found: probe.found, archived: probe.archived, userId: "", name: "", ...assignmentFacts(null) };
   }
   const record = body as {
     archived?: unknown;
     userId?: unknown;
     name?: unknown;
-    assignment?: { targetId?: unknown } | null;
-    territories?: { id?: string; userId?: string; name?: string; assignment?: { targetId?: string } | null }[];
+    assignment?: AssignmentRecord;
+    territories?: { id?: string; userId?: string; name?: string; assignment?: AssignmentRecord }[];
   };
   if (Array.isArray(record.territories)) {
     const area = record.territories.find((item) => item.id === areaId);
@@ -155,7 +167,7 @@ function areaFacts(body: unknown, areaId: string): {
       archived: false,
       userId: area?.userId || "",
       name: area?.name || "",
-      targetId: area?.assignment?.targetId || "",
+      ...assignmentFacts(area?.assignment),
     };
   }
   return {
@@ -163,7 +175,7 @@ function areaFacts(body: unknown, areaId: string): {
     archived: probe.archived || record.archived === true,
     userId: typeof record.userId === "string" ? record.userId : "",
     name: typeof record.name === "string" ? record.name : "",
-    targetId: typeof record.assignment?.targetId === "string" ? record.assignment.targetId : "",
+    ...assignmentFacts(record.assignment),
   };
 }
 
@@ -180,6 +192,8 @@ export function classifyAreaCheck(input: {
   action: AreaOp;
   targetUserId?: string;
   name?: string;
+  /** The transfer request this Check is about. An older assignment to the same rep does not count. */
+  requestId?: string;
 }): "saved" | "missing" | "retry" {
   if (!input.ok) {
     if (input.status === 404 || input.code === "not_found") return input.action === "delete" ? "saved" : "missing";
@@ -189,9 +203,17 @@ export function classifyAreaCheck(input: {
   if (!area.found || area.archived) return input.action === "delete" ? "saved" : "missing";
   if (input.action === "delete") return "retry";
   if (input.action === "transfer") {
-    // A landed assignment can still report the previous owner in userId while
-    // assignment.targetId is already the new rep. Either match means it saved.
-    if (input.targetUserId && (area.userId === input.targetUserId || area.targetId === input.targetUserId)) return "saved";
+    // The owner already being the target means it saved. A landed assignment can
+    // still report the previous owner in userId, so assignment.targetId also
+    // counts, but only once that assignment is done and is this request (when known).
+    const target = input.targetUserId;
+    if (!target) return "retry";
+    if (area.userId === target) return "saved";
+    if (
+      area.targetId === target &&
+      area.assignmentDone &&
+      (!input.requestId || area.assignmentId === input.requestId)
+    ) return "saved";
     return "retry";
   }
   if (input.name && area.name === input.name) return "saved";
@@ -224,7 +246,8 @@ export type BoundaryDecision =
   | { ok: false; points: TerritoryPoint[]; message: string; overlapId: string };
 
 /**
- * Client check before the form opens. A failure keeps the sheet collapsed.
+ * Client check before the form opens. A failure opens the sheet with the alert;
+ * on an overlap the map pans once so every handle can still be reached.
  * The server overlap check still runs; this only saves a round trip.
  */
 export function decideBoundary(
@@ -243,7 +266,7 @@ export function decideBoundary(
     return {
       ok: false,
       points: polygon,
-      message: `This boundary overlaps ${hit.name}. Adjust it before assigning.`,
+      message: `This boundary overlaps ${hit.name}. Drag the corners off ${hit.name}, or redraw.`,
       overlapId: hit.id,
     };
   }

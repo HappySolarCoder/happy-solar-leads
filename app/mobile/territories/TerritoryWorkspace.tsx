@@ -789,6 +789,7 @@ export default function TerritoryWorkspace({
           action: op.action,
           targetUserId: op.targetUserId,
           name: op.name,
+          requestId: op.requestId,
         });
       } catch (error) {
         const status = error && typeof error === "object" && typeof (error as { status?: unknown }).status === "number"
@@ -1200,9 +1201,10 @@ export default function TerritoryWorkspace({
             onPoint={addPoint}
             onEdit={finishBoundary}
             bottomInset={bottomInset}
+            sheetOpen={!phone || !collapsed}
             overlapId={overlapId}
             mapMessage={phone ? undefined : mapError}
-            boundaryClosed={boundaryComplete && points.length >= 3}
+            boundaryClosed={points.length >= 3 && (boundaryComplete || !!overlapId)}
             onSelect={(id) => {
               if (mode === "list") {
                 setSelected(id);
@@ -1229,8 +1231,22 @@ export default function TerritoryWorkspace({
               : "Territory details"
           }
         >
-          {phone && mapError ? (
-            <p className="rt-map-message rt-sheet-alert" role="alert">{mapError}</p>
+          {(phone && mapError) || (mode === "draw" && overlapId) ? (
+            <div className="rt-sheet-alert-row">
+              {phone && mapError ? (
+                <p className="rt-map-message rt-sheet-alert" role="alert">{mapError}</p>
+              ) : null}
+              {mode === "draw" && overlapId ? (
+                <button
+                  type="button"
+                  className="rt-secondary rt-overlap-redraw"
+                  onClick={() => redraw()}
+                  disabled={busy || drawLocked}
+                >
+                  Redraw
+                </button>
+              ) : null}
+            </div>
           ) : null}
           {error && !(mode === "draw" && boundaryComplete) ? (
             <div className="rt-alert" role="alert">

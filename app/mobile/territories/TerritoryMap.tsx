@@ -5,7 +5,43 @@ import "leaflet/dist/leaflet.css";
 import { Crosshair, Layers } from "lucide-react";
 import { getLocation } from "@/app/utils/geolocation";
 import type { Place } from "./PlaceSearch";
-import { cleanFingerTrace, clearHandleShift, drawingHint, type DrawingTool } from "./drawing";
+import { cleanFingerTrace, drawingHint, handleClearance, type ClearanceBox, type DrawingTool } from "./drawing";
+
+/** Controls and pills drawn over the map. A handle must not sit under any of them. */
+const MAP_OBSTACLES =
+  ".leaflet-control-zoom, .rt-north, .rt-map-actions, .rt-map-hint, .rt-pan-draw, .rt-map-message, .rt-map-drawing-tools";
+
+/** How long after a drawing tap a stray compatibility click is swallowed. */
+export const GHOST_CLICK_MS = 350;
+
+/**
+ * A touch tap that places a corner fires pointerup first and the compatibility
+ * click afterwards, hit-tested again. When that tap closes the boundary the
+ * sheet opens in the same frame, so the click would land on whatever the sheet
+ * shows there ("Redraw boundary", "Redraw"). Swallow, in the capture phase, a
+ * click outside the map that arrives within GHOST_CLICK_MS of the tap. A new
+ * pointerdown (a real second tap) disarms the guard at once.
+ */
+export function swallowGhostClick(map: HTMLElement, ms = GHOST_CLICK_MS) {
+  const started = performance.now();
+  const stop = () => {
+    window.removeEventListener("click", click, true);
+    window.removeEventListener("pointerdown", stop, true);
+    clearTimeout(timer);
+  };
+  const click = (event: MouseEvent) => {
+    if (performance.now() - started > ms) return stop();
+    if (event.target instanceof Node && map.contains(event.target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+    stop();
+  };
+  window.addEventListener("click", click, true);
+  window.addEventListener("pointerdown", stop, true);
+  const timer = setTimeout(stop, ms);
+  return stop;
+}
 
 function brandPaint(token: string, fallback: string) {
   const theme = document.querySelector(".raydar-mobile");
@@ -32,6 +68,8 @@ type Props = {
   onSelect: (id: string) => void;
   /** Sheet height in CSS pixels. fitBounds keeps the polygon above it. */
   bottomInset?: number;
+  /** False while the phone sheet is folded. Reopening re-checks the closed boundary's handles. */
+  sheetOpen?: boolean;
   /** Territory the new boundary overlaps. Drawn so the conflict is visible before the form opens. */
   overlapId?: string;
   mapMessage?: string;
@@ -55,8 +93,18 @@ export default function TerritoryMap(props: Props) {
   const [panMode, setPanMode] = useState(false);
   const firstFit = useRef(false),
     selectedFit = useRef("");
+  /** A clearance decision was computed for the current closed boundary. */
   const didPan = useRef(false);
+  /** The one settle re-check (after the sheet inset changes) has run. */
+  const settled = useRef(false);
+  const panInset = useRef(0);
+  /** The rep dragged, zoomed or moved a handle after the close. No more automatic moves. */
   const handsOff = useRef(false);
+  const closed = useRef(false);
+  /** True while this component moves the map itself, so it is not mistaken for the rep. */
+  const ownMove = useRef(false);
+  const lastPlace = useRef<Place | null>(null);
+  const sheetWasOpen = useRef(props.sheetOpen !== false);
   const inset = props.bottomInset || 0;
   function fitOptions(maxZoom: number, base = 24): L.FitBoundsOptions {
     return {
@@ -120,6 +168,7 @@ export default function TerritoryMap(props: Props) {
       if (point.x < 0 || point.y < 0 || point.x > size.x || point.y > size.y)
         return;
       const ll = m.containerPointToLatLng(point);
+      swallowGhostClick(container);
       propsRef.current.onPoint({ lat: ll.lat, lng: ll.lng });
     };
     container.addEventListener("pointerdown", pointerDown, true);
@@ -129,7 +178,7 @@ export default function TerritoryMap(props: Props) {
     const observer = new ResizeObserver(() => m.invalidateSize());
     observer.observe(root.current);
     const noteUserMove = () => {
-      if (didPan.current) handsOff.current = true;
+      if (closed.current && !ownMove.current) handsOff.current = true;
     };
     m.on("dragstart", noteUserMove);
     m.on("zoomstart", noteUserMove);
@@ -213,14 +262,15 @@ export default function TerritoryMap(props: Props) {
             { length: 80 },
             (_, i) => simplified[Math.floor((i * (simplified.length - 1)) / 79)]
           );
-        if (simplified.length >= 3)
+        if (simplified.length >= 3) {
+          swallowGhostClick(container!);
           propsRef.current.onDraw(
             simplified.map((p) => {
               const ll = m!.containerPointToLatLng(p);
               return { lat: ll.lat, lng: ll.lng };
             })
           );
-        else
+        } else
           setMessage(
             "Draw a larger boundary, then lift your finger to finish."
           );
@@ -250,12 +300,15 @@ export default function TerritoryMap(props: Props) {
   useEffect(() => {
     const p = props.searchPlace,
       m = map.current;
-    if (!p || !m) return;
+    // Fit only when the searched place itself changes. A later sheet resize must
+    // not re-fit and undo the closed-boundary pan.
+    if (!p || !m || p === lastPlace.current) return;
+    lastPlace.current = p;
     if (p.bounds)
       m.fitBounds(p.bounds, fitOptions(15));
     else m.setView([p.lat, p.lng], 14, { animate: false });
     firstFit.current = true;
-  }, [props.searchPlace, inset]);
+  }, [props.searchPlace]);
   useEffect(() => {
     if (!base.current) return;
     base.current.clearLayers();
@@ -349,6 +402,7 @@ export default function TerritoryMap(props: Props) {
       const marker = L.marker(p, { draggable: true, title: `Move boundary point ${i + 1}`, alt: `Boundary point ${i + 1}`, icon:L.divIcon({
         className:'rt-edit-corner',html:'<span aria-hidden="true"></span>',iconSize:[44,44],iconAnchor:[22,22],
       }) });
+      marker.on('dragstart',()=>{ if (closed.current) handsOff.current = true; });
       marker.on('drag',()=>{ const live = coords.map((point,index)=>index===i?marker.getLatLng():point); outline?.setLatLngs(live); });
       marker.on('dragend',()=>{
         const ll=marker.getLatLng();
@@ -375,48 +429,97 @@ export default function TerritoryMap(props: Props) {
   useEffect(() => {
     propsRef.current.onStatus?.(message);
   }, [message]);
+  // A closed (or overlap-rejected) boundary gets one clearance move so every
+  // handle can be reached above the open sheet. This runs in the same commit
+  // that opened the sheet (no CSS transition, so its layout is final), using
+  // this render's points. When the measured sheet inset settles afterwards, the
+  // clearance is checked once more; that only moves if a handle is still covered.
   useLayoutEffect(() => {
+    closed.current = !!props.boundaryClosed;
+    const open = props.sheetOpen !== false;
+    const reopened = open && !sheetWasOpen.current;
+    sheetWasOpen.current = open;
     if (!props.boundaryClosed) {
       didPan.current = false;
+      settled.current = false;
       handsOff.current = false;
       return;
     }
-    if (didPan.current || handsOff.current) return;
-    didPan.current = true;
-    panClosedBoundary();
-  }, [props.boundaryClosed]);
-  function panClosedBoundary() {
-    const m = map.current;
-    const pts = propsRef.current.points;
-    if (!m || pts.length < 3 || handsOff.current) return;
-    const box = m.getContainer().getBoundingClientRect();
-    const handle = 22;
-    const margin = 16;
-    const spots = pts.map((point) => m.latLngToContainerPoint([point.lat, point.lng]));
-    let top = margin + handle;
-    let bottom = box.height - margin - handle;
-    let left = margin + handle;
-    let right = box.width - margin - handle;
-    for (const selector of [".leaflet-control-zoom", ".rt-map-actions", ".rt-north"]) {
-      const node = document.querySelector(selector);
-      if (!(node instanceof HTMLElement)) continue;
-      const rect = node.getBoundingClientRect();
-      const nodeTop = rect.top - box.top;
-      const nodeBottom = rect.bottom - box.top;
-      const nodeLeft = rect.left - box.left;
-      const nodeRight = rect.right - box.left;
-      if (nodeBottom > 0 && nodeTop < box.height / 2) top = Math.max(top, nodeBottom + margin + handle);
-      if (nodeRight > 0 && nodeLeft < box.width / 2) left = Math.max(left, nodeRight + margin);
-      if (nodeLeft > box.width / 2) right = Math.min(right, nodeLeft - margin);
+    if (handsOff.current || props.points.length < 3) return;
+    // The sheet came back over a closed (or overlap-rejected) boundary. Check
+    // once more; this only moves when a handle is covered again, and never after
+    // the rep moved the map or a handle (handsOff above).
+    if (reopened && didPan.current) {
+      clearClosedBoundary(props.points);
+      return;
     }
-    const shell = document.querySelector(".rt-shell");
-    const sheet = document.querySelector(".rt-sheet");
-    if (shell instanceof HTMLElement && sheet instanceof HTMLElement) {
-      const openTop = shell.getBoundingClientRect().bottom - sheet.offsetHeight - box.top;
-      if (openTop > 0) bottom = Math.min(bottom, openTop - margin - handle);
+    if (!didPan.current) {
+      if (clearClosedBoundary(props.points)) {
+        didPan.current = true;
+        panInset.current = inset;
+      }
+      return;
     }
-    const shift = clearHandleShift(spots, { top, bottom, left, right }, handle);
-    if (shift.x !== 0 || shift.y !== 0) m.panBy(L.point(-shift.x, -shift.y), { animate: false });
+    if (!settled.current && panInset.current !== inset) {
+      settled.current = true;
+      clearClosedBoundary(props.points);
+    }
+  }, [props.boundaryClosed, props.points, inset, props.sheetOpen]);
+  /** Returns true once a clearance decision was computed for these points. */
+  function clearClosedBoundary(pts: TerritoryPoint[]): boolean {
+    const m = map.current,
+      container = root.current;
+    if (!m || !container || pts.length < 3 || handsOff.current) return false;
+    ownMove.current = true;
+    try {
+      m.invalidateSize();
+      const box = container.getBoundingClientRect();
+      if (!box.width || !box.height) return false;
+      const local = (rect: DOMRect): ClearanceBox => ({
+        left: rect.left - box.left,
+        top: rect.top - box.top,
+        right: rect.right - box.left,
+        bottom: rect.bottom - box.top,
+      });
+      const visible: ClearanceBox = { left: 0, top: 0, right: box.width, bottom: box.height };
+      // On a phone the sheet (and the draw tools above it) overlay the map from
+      // below. Their visible top is the bottom of the usable map.
+      const shell = container.closest(".rt-shell");
+      if (shell && window.matchMedia("(max-width: 900px)").matches) {
+        shell.querySelectorAll(".rt-sheet, .rt-sheet-motion .rt-map-drawing-tools").forEach((node) => {
+          const rect = node.getBoundingClientRect();
+          if (!rect.width || !rect.height) return;
+          const top = rect.top - box.top;
+          if (top > 0 && top < visible.bottom) visible.bottom = top;
+        });
+      }
+      const wrap = container.closest(".rt-map-wrap");
+      const scope = wrap?.parentElement || wrap;
+      const obstacles: ClearanceBox[] = [];
+      scope?.querySelectorAll(MAP_OBSTACLES).forEach((node) => {
+        if (node.closest(".rt-sheet-motion, .rt-sheet")) return;
+        const rect = node.getBoundingClientRect();
+        if (rect.width && rect.height) obstacles.push(local(rect));
+      });
+      const spots = pts.map((point) => m.latLngToContainerPoint([point.lat, point.lng]));
+      const decision = handleClearance({
+        spots,
+        size: { width: box.width, height: box.height },
+        visible,
+        obstacles,
+      });
+      if (decision.kind === "pan") m.panBy(L.point(-decision.x, -decision.y), { animate: false });
+      else if (decision.kind === "fit")
+        m.fitBounds(L.latLngBounds(pts.map((p) => [p.lat, p.lng] as [number, number])), {
+          paddingTopLeft: decision.paddingTopLeft,
+          paddingBottomRight: decision.paddingBottomRight,
+          maxZoom: m.getZoom(),
+          animate: false,
+        });
+      return true;
+    } finally {
+      ownMove.current = false;
+    }
   }
   async function locate() {
     setMessage("Finding your location…");
@@ -460,7 +563,7 @@ export default function TerritoryMap(props: Props) {
         </button>
       )}
       {props.drawing && (
-        <p className="rt-map-hint">{drawingHint(props.drawingTool, props.points.length, panMode)}</p>
+        <p className={`rt-map-hint${props.drawingTool === "freehand" ? " is-freehand" : ""}`}>{drawingHint(props.drawingTool, props.points.length, panMode)}</p>
       )}
       {props.mapMessage ? (
         <p className="rt-map-message" role="alert">{props.mapMessage}</p>

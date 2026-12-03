@@ -287,14 +287,14 @@ test("A4 the areas menu ignores an inside pointer and closes on an outside point
   assert.equal(items.match(/onAreaMode\?\.\(mode\)/g)?.length, 1);
 });
 
-test("release 14.38 build 184 is the same number in the app, iOS and Android", () => {
-  assert.equal(release.version, "14.38");
-  assert.equal(release.build, 184);
+test("release 14.39 build 185 is the same number in the app, iOS and Android", () => {
+  assert.equal(release.version, "14.39");
+  assert.equal(release.build, 185);
   const project = read("ios/App/App.xcodeproj/project.pbxproj");
-  assert.deepEqual([...project.matchAll(/MARKETING_VERSION = ([0-9.]+);/g)].map((match) => match[1]), ["14.38", "14.38"]);
-  assert.deepEqual([...project.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((match) => match[1]), ["184", "184"]);
+  assert.deepEqual([...project.matchAll(/MARKETING_VERSION = ([0-9.]+);/g)].map((match) => match[1]), ["14.39", "14.39"]);
+  assert.deepEqual([...project.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((match) => match[1]), ["185", "185"]);
   const gradle = read("android/app/build.gradle");
-  assert.match(gradle, /versionName "14\.38"/);
-  assert.match(gradle, /versionCode 184\b/);
-  assert.match(read("tests/mobile/silent-sync-v1418.test.ts"), /X-Raydar-Build"\], "184"/);
+  assert.match(gradle, /versionName "14\.39"/);
+  assert.match(gradle, /versionCode 185\b/);
+  assert.match(read("tests/mobile/silent-sync-v1418.test.ts"), /X-Raydar-Build"\], "185"/);
 });

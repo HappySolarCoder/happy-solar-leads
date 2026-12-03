@@ -160,6 +160,36 @@ const sampleFrames = `(() => new Promise((resolve) => {
   requestAnimationFrame(tick);
 }))()`;
 
+/** Resolves once the map pane, every handle and the sheet top stayed put for 8 frames. */
+const settleScript = `(() => new Promise((resolve, reject) => {
+  let last = "";
+  let still = 0;
+  const started = performance.now();
+  const read = () => {
+    const pane = document.querySelector(".leaflet-map-pane");
+    const handles = [...document.querySelectorAll(".rt-edit-corner")].map((n) => {
+      const r = n.getBoundingClientRect();
+      return Math.round(r.left) + "," + Math.round(r.top);
+    });
+    const sheet = document.querySelector(".rt-sheet");
+    const top = sheet ? Math.round(sheet.getBoundingClientRect().top) : 0;
+    return (pane ? pane.style.transform : "") + "|" + handles.join(";") + "|" + top + "|" + (document.querySelector(".leaflet-zoom-anim") ? "z" : "");
+  };
+  const tick = () => {
+    const now = read();
+    still = now === last ? still + 1 : 0;
+    last = now;
+    if (still >= 8) return resolve(true);
+    if (performance.now() - started > 15000) return reject(new Error("map never settled"));
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}))()`;
+
+async function settleMap(page: Page) {
+  await page.evaluate(settleScript);
+}
+
 async function waitForServer() {
   const started = Date.now();
   while (Date.now() - started < 40_000) {
@@ -223,7 +253,7 @@ async function openPreview(page: Page) {
 }
 
 async function audit(page: Page, where: string, expectToast = true) {
-  await page.waitForTimeout(240);
+  await settleMap(page);
   const layout = await page.evaluate(readLayout) as {
     misses: { label: string; hit: string }[];
     overlap: string[];
@@ -350,7 +380,7 @@ async function dragMap(page: Page, dy: number) {
   await page.mouse.down();
   await page.mouse.move(x, y + dy, { steps: 8 });
   await page.mouse.up();
-  await page.waitForTimeout(450);
+  await settleMap(page);
 }
 
 async function drawOverlap(page: Page) {
@@ -359,7 +389,7 @@ async function drawOverlap(page: Page) {
       await tapMap(page, x, y);
       await tapMap(page, Math.min(x + 0.12, 0.85), Math.min(y + 0.1, 0.85));
       const text = await page.evaluate("document.body.innerText") as string;
-      if (/Adjust it before assigning/.test(text)) return;
+      if (/Drag the corners off .+, or redraw\./.test(text)) return;
       if (await page.getByRole("button", { name: "Redraw boundary" }).count()) {
         await press(page, "Redraw boundary");
         await page.getByRole("button", { name: "Rectangle" }).waitFor();
@@ -382,7 +412,8 @@ async function tapMap(page: Page, xRatio: number, yRatio: number) {
 async function redrawBoundary(page: Page) {
   await press(page, "Redraw boundary");
   await page.getByRole("button", { name: "Show territory details" }).waitFor();
-  await page.waitForTimeout(250);
+  await page.waitForFunction("document.querySelectorAll('.rt-edit-corner').length === 0");
+  await settleMap(page);
 }
 
 async function handlesClear(page: Page, where: string) {
@@ -407,7 +438,8 @@ async function closeBoundary(page: Page, where: string) {
   const watching = sample(page, where);
   await press(page, "Done");
   await watching;
-  await page.waitForTimeout(250);
+  await page.getByRole("button", { name: "Redraw boundary" }).waitFor();
+  await settleMap(page);
   const after = await readView(page);
   if (before.zoom && after.zoom) assert.equal(after.zoom, before.zoom, `${where} zoom changed`);
   await handlesClear(page, where);
@@ -456,7 +488,7 @@ test("every territory state keeps the toast, handles, and controls hittable", as
     })()`) as { toast: string; toastClipped: boolean; error: string; errorClipped: boolean; undo: number };
     assert.match(combo.toast, /Territory renamed/, `${where} toast missing beside the overlap`);
     assert.equal(combo.toastClipped, false, `${where} toast clipped`);
-    assert.match(combo.error, /Adjust it before assigning/);
+    assert.match(combo.error, /This boundary overlaps .+\. Drag the corners off .+, or redraw\./);
     assert.equal(combo.errorClipped, false, `${where} overlap message clipped`);
     if (combo.undo) assert.ok(combo.undo >= 44, `${where} undo target ${combo.undo}`);
     await press(page, "Cancel new territory");
@@ -517,7 +549,7 @@ test("every territory state keeps the toast, handles, and controls hittable", as
     await press(page, "Rectangle");
     await drawOverlap(page);
     const overlap = await audit(page, `${where} overlap`, false);
-    assert.match(overlap.message, /Adjust it/);
+    assert.match(overlap.message, /Drag the corners off/);
     const beforeFold = await sheetBox(page);
     const folding = sample(page, `${where} overlap fold`);
     await press(page, "Hide territory details");
@@ -546,7 +578,8 @@ test("every territory state keeps the toast, handles, and controls hittable", as
       await page.mouse.move(box.x + box.width * 0.62, box.y + box.height * (y + span), { steps: 4 });
       await page.mouse.move(box.x + box.width * 0.18, box.y + box.height * (y + span), { steps: 4 });
       await page.mouse.up();
-      await page.waitForTimeout(400);
+      await page.waitForFunction("document.querySelectorAll('.rt-edit-corner').length >= 2");
+      await settleMap(page);
       const closed = await audit(page, `${where} freehand ${band}`, false);
       assert.ok(closed.handles >= 2, `${where} freehand ${band} handles ${closed.handles}`);
       await handlesClear(page, `${where} freehand ${band}`);
@@ -621,7 +654,10 @@ test("every territory state keeps the toast, handles, and controls hittable", as
     await page.locator(".rt-undo").filter({ hasText: "Territory renamed" }).waitFor();
     const held = await readView(page);
     assert.ok(paneShift(steady.pane, held.pane) < 1, `${where} toast show moved the map`);
-    await page.waitForTimeout(3200);
+    // Wait for the toast to actually expire (the duration override is compiled out of
+    // the production bundle) and for any movement to stop, instead of a fixed sleep.
+    await page.locator(".rt-undo").filter({ hasText: "Territory renamed" }).waitFor({ state: "detached", timeout: 30_000 });
+    await settleMap(page);
     const expired = await readView(page);
     assert.ok(paneShift(held.pane, expired.pane) < 1, `${where} toast expiry moved the map`);
     assert.equal(expired.zoom, held.zoom, `${where} toast expiry zoomed`);
@@ -631,7 +667,8 @@ test("every territory state keeps the toast, handles, and controls hittable", as
     await page.mouse.down();
     await page.mouse.move(mapBox.x + mapBox.width * 0.5, mapBox.y + mapBox.height * 0.55, { steps: 4 });
     await page.mouse.up();
-    await page.waitForTimeout(500);
+    // Leaflet's drag inertia can outlast any fixed sleep on a loaded box.
+    await settleMap(page);
     const panned = await readView(page);
     await page.evaluate("sessionStorage.setItem('rt-toast-ms', '2500')");
     await press(page, "Show territory details");
@@ -639,7 +676,8 @@ test("every territory state keeps the toast, handles, and controls hittable", as
     await page.locator("dialog input").fill("Parkside West");
     await press(page, "Save name");
     await page.locator(".rt-undo").waitFor();
-    await page.waitForTimeout(3200);
+    await page.locator(".rt-undo").waitFor({ state: "detached", timeout: 30_000 });
+    await settleMap(page);
     const afterPan = await readView(page);
     assert.ok(paneShift(panned.pane, afterPan.pane) < 1, `${where} expiry after a pan moved the map`);
 
