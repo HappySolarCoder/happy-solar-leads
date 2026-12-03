@@ -483,16 +483,6 @@
       "queryScope": "COLLECTION",
       "fields": [
         {
-          "fieldPath": "lat",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
-      "collectionGroup": "leads",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
           "fieldPath": "claimedBy",
           "order": "ASCENDING"
         },

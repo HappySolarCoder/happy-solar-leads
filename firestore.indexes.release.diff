@@ -1,19 +1,9 @@
 --- live-indexes-20261202.json (29 READY indexes, normalized to firestore.indexes.json format)
 +++ firestore.indexes.json
-@@ -477,6 +477,72 @@
+@@ -477,6 +477,62 @@
            "order": "DESCENDING"
          }
        ]
-+    },
-+    {
-+      "collectionGroup": "leads",
-+      "queryScope": "COLLECTION",
-+      "fields": [
-+        {
-+          "fieldPath": "lat",
-+          "order": "ASCENDING"
-+        }
-+      ]
 +    },
 +    {
 +      "collectionGroup": "leads",
