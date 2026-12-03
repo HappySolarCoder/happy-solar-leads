@@ -11,7 +11,7 @@ import { postDiscordNotification, readNotificationError } from '@/app/utils/noti
 export default function AdminSettingsPage() {
   const router = useRouter();
   const [settings, setSettings] = useState<AdminSettings>({
-    schedulingManagerPhone: '(716) 272-9889',
+    schedulingManagerPhone: '',
     notificationType: 'discord',
   });
   const [isSaving, setIsSaving] = useState(false);
@@ -129,7 +129,7 @@ export default function AdminSettingsPage() {
                 value={settings.schedulingManagerPhone}
                 onChange={(e) => setSettings({ ...settings, schedulingManagerPhone: e.target.value })}
                 className="w-full px-4 py-3 border border-[#E2E8F0] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#FF5F5A] text-[#2D3748]"
-                placeholder="(716) 272-9889"
+                placeholder="Phone number"
               />
               <p className="text-xs text-[#718096] mt-1">
                 This number will be dialed when setters click Call Scheduling Manager

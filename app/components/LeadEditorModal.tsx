@@ -9,10 +9,7 @@ import { useSlowSaveAlert } from '@/app/utils/useSlowSaveAlert';
 import { updateLeadAsync, invalidateLeadsCache } from '@/app/utils/storage';
 import { getAdminSettingsAsync } from '@/app/utils/adminSettings';
 import { postDiscordNotification, readNotificationError } from '@/app/utils/notificationsClient';
-import {
-  FALLBACK_SCHEDULING_MANAGER_PHONE,
-  schedulingManagerTelDigits,
-} from '@/app/utils/schedulingManagerTel';
+import { schedulingManagerTelHref } from '@/app/utils/schedulingManagerTel';
 
 interface LeadEditorModalProps {
   lead: Lead;
@@ -37,7 +34,8 @@ export default function LeadEditorModal({ lead, onClose, onSave }: LeadEditorMod
   const [isSending, setIsSending] = useState(false);
   const [infoSent, setInfoSent] = useState(false);
   // Cached before the call tap. Reading this during the click must not await.
-  const [schedulingManagerPhone, setSchedulingManagerPhone] = useState(FALLBACK_SCHEDULING_MANAGER_PHONE);
+  // Empty until settings load — never fall back to a hard-coded number.
+  const [schedulingManagerPhone, setSchedulingManagerPhone] = useState('');
 
   // Load the scheduling-manager phone when the modal mounts.
   useEffect(() => {
@@ -153,7 +151,7 @@ export default function LeadEditorModal({ lead, onClose, onSave }: LeadEditorMod
     }
   };
 
-  const schedulingManagerTel = `tel:${schedulingManagerTelDigits(schedulingManagerPhone)}`;
+  const schedulingManagerTel = schedulingManagerTelHref(schedulingManagerPhone);
 
   return (
     <>
@@ -369,20 +367,26 @@ export default function LeadEditorModal({ lead, onClose, onSave }: LeadEditorMod
                   <div className="text-sm text-green-600 mt-1">Scheduling manager has been notified</div>
                 </div>
 
-                {/* Step 2: Call link (only shows after send).
+                {/* Step 2: Call link (only shows after send, and only when a number is set).
                     Native tel: keeps the iOS user gesture; do not await before navigation. */}
-                <a
-                  href={schedulingManagerTel}
-                  onClick={() => {
-                    setTimeout(() => {
-                      onClose();
-                    }, 500);
-                  }}
-                  className="w-full px-4 py-3 bg-[#48BB78] hover:bg-[#38A169] text-white rounded-lg font-semibold no-underline transition-colors flex items-center justify-center gap-2"
-                >
-                  <Phone className="w-5 h-5" />
-                  Call Scheduling Manager
-                </a>
+                {schedulingManagerTel ? (
+                  <a
+                    href={schedulingManagerTel}
+                    onClick={() => {
+                      setTimeout(() => {
+                        onClose();
+                      }, 500);
+                    }}
+                    className="w-full px-4 py-3 bg-[#48BB78] hover:bg-[#38A169] text-white rounded-lg font-semibold no-underline transition-colors flex items-center justify-center gap-2"
+                  >
+                    <Phone className="w-5 h-5" />
+                    Call Scheduling Manager
+                  </a>
+                ) : (
+                  <p className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-900 text-center" role="status">
+                    Scheduling Manager number not set, ask an admin.
+                  </p>
+                )}
               </>
             )}
           </div>

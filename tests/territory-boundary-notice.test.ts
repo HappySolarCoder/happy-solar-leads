@@ -47,6 +47,8 @@ describe('simplification notice', () => {
   it('threshold edges', () => {
     assert.equal(boundaryMovedNotice(BOUNDARY_MOVED_NOTICE_METERS - 0.1, 500, 70), null);
     assert.ok(boundaryMovedNotice(BOUNDARY_MOVED_NOTICE_METERS, 500, 70));
+    assert.match(boundaryMovedNotice(BOUNDARY_MOVED_NOTICE_METERS, 500, 70)!, /Cancel and redraw/);
+    assert.doesNotMatch(boundaryMovedNotice(BOUNDARY_MOVED_NOTICE_METERS, 500, 70)!, /Undo and redraw/);
     assert.equal(boundaryMovedNotice(500, 70, 70), null, 'nothing dropped, nothing to explain');
   });
 });

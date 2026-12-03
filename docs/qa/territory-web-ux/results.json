@@ -63,7 +63,7 @@
       "same": true,
       "territoriesCreated": 1
     },
-    "boundaryNotice": "We smoothed your outline to fit (1020 points down to 80). The saved edge is up to 55 m (180 ft) from what you drew, so pins near the edge may have landed on the other side. Undo and redraw with fewer, straighter sides if that matters."
+    "boundaryNotice": "We smoothed your outline to fit (1020 points down to 80). The saved edge is up to 55 m (180 ft) from what you drew, so pins near the edge may have landed on the other side. Cancel and redraw with fewer, straighter sides if that matters."
   },
   "notes": []
 }

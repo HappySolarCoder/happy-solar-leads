@@ -125,4 +125,11 @@ describe('resolution order and the admin settings API', () => {
     assert.equal((await SETTINGS.POST(req('rep', { schedulingManagerPhone: '1', notificationType: 'discord' }))).status, 403);
     assert.equal((await SETTINGS.GET(req('rep'))).status, 403);
   });
+
+  it('saving an empty phone writes an empty string and does not invent a default number', async () => {
+    const post = await SETTINGS.POST(req('admin', { schedulingManagerPhone: '   ', notificationType: 'discord' }));
+    assert.equal(post.status, 200);
+    const saved = (await db.collection('adminSettings').doc('global').get()).data()!;
+    assert.equal(saved.schedulingManagerPhone, '');
+  });
 });

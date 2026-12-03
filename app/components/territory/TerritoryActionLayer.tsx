@@ -26,7 +26,7 @@ export function TerritoryActionLayer({ actions, roster }: { actions: Actions; ro
       {flow && (
         <div className="fixed inset-0 z-[70] flex items-end justify-center" role="dialog" aria-modal="true" aria-labelledby="territory-sheet-title" data-testid="territory-sheet">
           <button type="button" aria-label="Close" className="absolute inset-0 bg-black/40" onClick={actions.closeFlow} disabled={busy} tabIndex={-1} />
-          <div className="relative w-full max-w-lg bg-white rounded-t-2xl shadow-2xl max-h-[88vh] flex flex-col" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
+          <div className="relative w-full max-w-lg bg-white rounded-t-2xl shadow-2xl max-h-[48vh] sm:max-h-[88vh] flex flex-col" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
             <div className="px-4 pt-4 pb-2">
               <h2 id="territory-sheet-title" className="text-lg font-bold text-[#2D3748]">
                 {isAssign ? 'Assign this area' : `Move ${flow.areaName}’s area to…`}
@@ -51,7 +51,7 @@ export function TerritoryActionLayer({ actions, roster }: { actions: Actions; ro
               </div>
             )}
 
-            <div className="overflow-y-auto flex-1 min-h-[104px] max-h-[34vh] border-t border-[#EDF2F7]" role="listbox" aria-label="Reps">
+            <div className="overflow-y-auto flex-1 min-h-[104px] max-h-[22vh] sm:max-h-[34vh] border-t border-[#EDF2F7]" role="listbox" aria-label="Reps">
               {list.length === 0 && <p className="p-4 text-sm text-[#718096]">No active reps on your team to choose from.</p>}
               {list.map((r) => (
                 <button key={r.id} type="button" role="option" aria-selected={selectedRep === r.id} disabled={saving} onClick={() => pick(r.id)} data-rep-row={r.id}
@@ -79,7 +79,10 @@ export function TerritoryActionLayer({ actions, roster }: { actions: Actions; ro
             )}
 
             <div className="px-4 py-3 flex gap-3 border-t border-[#E2E8F0]">
-              <button type="button" onClick={actions.closeFlow} disabled={busy} className={`${PRIMARY} flex-1 border border-[#CBD5E0] text-[#2D3748] disabled:opacity-50`}>Cancel</button>
+              {/* During a slow save the progress row already has Cancel; don't show a second one. */}
+              {!(saving && save.slow) && (
+                <button type="button" onClick={actions.closeFlow} disabled={busy} className={`${PRIMARY} flex-1 border border-[#CBD5E0] text-[#2D3748] disabled:opacity-50`}>Cancel</button>
+              )}
               {isAssign && (
                 <button type="button" onClick={() => void actions.submitAssign()} disabled={!selectedRep || busy} data-testid="save-territory"
                   className={`${PRIMARY} flex-1 ${!selectedRep || busy ? 'bg-gray-100 text-gray-400 cursor-not-allowed' : 'bg-[#FF5F5A] text-white'}`}>

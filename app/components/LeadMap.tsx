@@ -1140,6 +1140,16 @@ export default function LeadMap({
     outlineLayerRef.current = null;
     if (pendingOutline && pendingOutline.length >= 3) {
       outlineLayerRef.current = L.polygon(pendingOutline.map(p => [p.lat, p.lng] as [number, number]), { color: '#8b5cf6', fillColor: '#8b5cf6', fillOpacity: 0.25, weight: 3, dashArray: '8 6', interactive: false }).addTo(map);
+      // Keep the just-drawn outline in the visible map above the assign sheet (48vh on small screens).
+      const sheetPx = typeof window !== 'undefined' && window.innerWidth < 640
+        ? Math.round(window.innerHeight * 0.50)
+        : 96;
+      map.fitBounds(L.latLngBounds(pendingOutline.map(p => [p.lat, p.lng] as [number, number])), {
+        paddingTopLeft: [32, 24],
+        paddingBottomRight: [32, sheetPx],
+        animate: false,
+        maxZoom: 18,
+      });
     }
     return () => { outlineLayerRef.current?.remove(); outlineLayerRef.current = null; };
   }, [pendingOutline, isClient]);

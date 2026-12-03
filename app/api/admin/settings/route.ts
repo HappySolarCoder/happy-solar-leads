@@ -53,9 +53,11 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const { schedulingManagerPhone, notificationType, notificationWebhook } = body || {};
 
-    if (!schedulingManagerPhone || typeof schedulingManagerPhone !== 'string') {
+    // Empty is allowed (clears the number). Never invent a default phone here.
+    if (typeof schedulingManagerPhone !== 'string') {
       return NextResponse.json({ error: 'Invalid schedulingManagerPhone' }, { status: 400 });
     }
+    const phone = schedulingManagerPhone.trim();
     if (!['discord', 'googlechat', 'slack', 'webhook'].includes(notificationType)) {
       return NextResponse.json({ error: 'Invalid notificationType' }, { status: 400 });
     }
@@ -73,7 +75,7 @@ export async function POST(request: NextRequest) {
       newWebhook = notificationWebhook.trim();
     }
     const settings = {
-      schedulingManagerPhone,
+      schedulingManagerPhone: phone,
       notificationType,
       updatedAt: new Date(),
       updatedBy: decoded.uid,

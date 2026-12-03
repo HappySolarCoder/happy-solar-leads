@@ -125,7 +125,7 @@ export type BoundaryResult = { boundary: TerritoryPoint[]; tracedCorners: number
 export function boundaryMovedNotice(movedMeters: number, tracedCorners: number, savedCorners: number): string | null {
   if (savedCorners >= tracedCorners || movedMeters < BOUNDARY_MOVED_NOTICE_METERS) return null;
   const m = Math.round(movedMeters / 5) * 5;
-  return `We smoothed your outline to fit (${tracedCorners} points down to ${savedCorners}). The saved edge is up to ${m} m (${Math.round(m * 3.28)} ft) from what you drew, so pins near the edge may have landed on the other side. Undo and redraw with fewer, straighter sides if that matters.`;
+  return `We smoothed your outline to fit (${tracedCorners} points down to ${savedCorners}). The saved edge is up to ${m} m (${Math.round(m * 3.28)} ft) from what you drew, so pins near the edge may have landed on the other side. Cancel and redraw with fewer, straighter sides if that matters.`;
 }
 
 /** A freehand web trace has hundreds of samples. The server accepts at most 80 corners for a new boundary, so repeated

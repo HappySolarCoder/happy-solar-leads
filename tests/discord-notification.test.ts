@@ -377,13 +377,13 @@ describe('admin settings shown to the client', () => {
   it('drops the webhook field', () => {
     const secret = 'https://discord.com/api/webhooks/999/secret-token-value';
     const pub = toPublicAdminSettings({
-      schedulingManagerPhone: '(716) 272-9889',
+      schedulingManagerPhone: '(555) 010-0123',
       notificationType: 'discord',
       notificationWebhook: secret,
       updatedBy: 'admin-uid',
     });
     assert.deepEqual(pub, {
-      schedulingManagerPhone: '(716) 272-9889',
+      schedulingManagerPhone: '(555) 010-0123',
       notificationType: 'discord',
     });
     assert.equal(JSON.stringify(pub).includes('secret-token'), false);

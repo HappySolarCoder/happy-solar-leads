@@ -87,8 +87,13 @@ export function createTerritoryRequestHandlers(deps: Deps) {
     return { actor, db };
   }
 
-  /** Any approved, active, non-test user may ask for an area. The requester name always comes from their profile. */
-  async function requesterFor(req: NextRequest): Promise<{ uid: string; name: string; db: Firestore }> {
+  function accountIsTest(uid: string, u: Record<string, unknown>): boolean {
+    // Same notion as firestore.rules isTest(), plus the seeded test users the Discord route refuses.
+    return u.isTestAccount === true || u.testData === true || String(u.team || '').toUpperCase() === 'TEST' || isTestAccount(uid, u);
+  }
+
+  /** Approved, active user. Test accounts are flagged, not refused — GET ?mine=1 returns an empty list for them; POST still uses requesterFor. */
+  async function signedInRequester(req: NextRequest): Promise<{ uid: string; name: string; db: Firestore; isTest: boolean }> {
     const token = req.headers.get('authorization')?.match(/^Bearer (.+)$/)?.[1];
     if (!token) fail('Sign in again to request a territory.', 401);
     let uid: string;
@@ -102,12 +107,15 @@ export function createTerritoryRequestHandlers(deps: Deps) {
     const user = snap.data() as Record<string, unknown> | undefined;
     if (isDeniedAccount(snap.exists, user)) fail('This account is not approved.', 403);
     const u = user!;
-    // Same notion as firestore.rules isTest(), plus the seeded test users the Discord route refuses.
-    if (u.isTestAccount === true || u.testData === true || String(u.team || '').toUpperCase() === 'TEST' || isTestAccount(uid, u)) {
-      fail('Test accounts cannot request territories.', 403);
-    }
     const name = cleanRequestText(u.name, 80) || cleanRequestText(u.displayName, 80) || 'Rep';
-    return { uid, name, db };
+    return { uid, name, db, isTest: accountIsTest(uid, u) };
+  }
+
+  /** Any approved, active, non-test user may ask for an area. The requester name always comes from their profile. */
+  async function requesterFor(req: NextRequest): Promise<{ uid: string; name: string; db: Firestore }> {
+    const who = await signedInRequester(req);
+    if (who.isTest) fail('Test accounts cannot request territories.', 403);
+    return who;
   }
 
   async function create(who: { uid: string; name: string; db: Firestore }, body: { id?: unknown; name?: unknown; note?: unknown; polygon?: unknown }) {
@@ -185,7 +193,9 @@ export function createTerritoryRequestHandlers(deps: Deps) {
       const params = req.nextUrl.searchParams;
       // Any approved, non-test requester may list their own requests. Never the admin queue.
       if (params.get('mine') === '1') {
-        const who = await requesterFor(req);
+        const who = await signedInRequester(req);
+        // Demo / TEST accounts cannot create requests; they get an empty list (200), not a 403, so the Request screen stays usable for App Store review.
+        if (who.isTest) return json({ requests: [], limit: MAX_MINE_REQUESTS });
         const snap = await who.db.collection(TERRITORY_REQUESTS)
           .where('requesterUid', '==', who.uid)
           .orderBy('createdAt', 'desc')
