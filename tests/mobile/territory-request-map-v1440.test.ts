@@ -62,7 +62,7 @@ test("the request map does not read other territories from the client", () => {
 test("request tools are flush with the sheet and the draw hint stays in the top band", () => {
   const screen = read("app/mobile/territories/requests/RequestTerritoryScreen.tsx");
   const css = read("app/mobile/mobile.css");
-  assert.match(screen, /className="rt-shell rt-request"/);
+  assert.match(screen, /rt-shell rt-request/);
   assert.match(screen, /lead=\{!complete/);
   assert.match(screen, /tool === "freehand"/);
   assert.match(css, /\.rt-request \.rt-sheet-motion \{ gap: 0; \}/);

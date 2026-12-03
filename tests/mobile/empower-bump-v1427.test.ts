@@ -911,16 +911,16 @@ test("auth ready flushes a queued draft, 429 waits for Retry-After, and a short 
   assert.equal(legacy.getItem("raydar.empowerBump.queue.v1"), untouched);
 });
 
-test("release 14.40 build 186 is the same number in the app, iOS, and Android", () => {
+test("release 14.41 build 187 is the same number in the app, iOS, and Android", () => {
   const release = JSON.parse(read("app/mobile/_lib/release.json"));
-  assert.equal(release.version, "14.40");
-  assert.equal(release.build, 186);
+  assert.equal(release.version, "14.41");
+  assert.equal(release.build, 187);
   const project = read("ios/App/App.xcodeproj/project.pbxproj");
-  assert.deepEqual([...project.matchAll(/MARKETING_VERSION = ([0-9.]+);/g)].map((match) => match[1]), ["14.40", "14.40"]);
-  assert.deepEqual([...project.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((match) => match[1]), ["186", "186"]);
+  assert.deepEqual([...project.matchAll(/MARKETING_VERSION = ([0-9.]+);/g)].map((match) => match[1]), ["14.41", "14.41"]);
+  assert.deepEqual([...project.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((match) => match[1]), ["187", "187"]);
   const gradle = read("android/app/build.gradle");
-  assert.match(gradle, /versionName "14\.40"/);
-  assert.match(gradle, /versionCode 186\b/);
+  assert.match(gradle, /versionName "14\.41"/);
+  assert.match(gradle, /versionCode 187\b/);
   const hash = createHash("sha256").update(read("app/utils/knockCount.ts")).digest("hex");
   assert.equal(hash, KNOCK_COUNT_SHA);
 });

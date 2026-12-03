@@ -6,18 +6,18 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
-test("iOS and Android stay on release 14.40 build 186 together", () => {
+test("iOS and Android stay on release 14.41 build 187 together", () => {
   const release = JSON.parse(readFileSync(path.join(root, "app/mobile/_lib/release.json"), "utf8"));
-  assert.equal(release.version, "14.40");
-  assert.equal(release.build, 186);
+  assert.equal(release.version, "14.41");
+  assert.equal(release.build, 187);
   const project = readFileSync(path.join(root, "ios/App/App.xcodeproj/project.pbxproj"), "utf8");
   const versions = [...project.matchAll(/MARKETING_VERSION = ([0-9.]+);/g)].map((match) => match[1]);
   const builds = [...project.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((match) => match[1]);
-  assert.deepEqual(versions, ["14.40", "14.40"]);
-  assert.deepEqual(builds, ["186", "186"]);
+  assert.deepEqual(versions, ["14.41", "14.41"]);
+  assert.deepEqual(builds, ["187", "187"]);
   const gradle = readFileSync(path.join(root, "android/app/build.gradle"), "utf8");
-  assert.match(gradle, /versionName "14\.40"/);
-  assert.match(gradle, /versionCode 186\b/);
+  assert.match(gradle, /versionName "14\.41"/);
+  assert.match(gradle, /versionCode 187\b/);
 });
 
 test("iOS declares that the app does not use non-exempt encryption", () => {

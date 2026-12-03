@@ -48,6 +48,7 @@ function brandPaint(token: string, fallback: string) {
   const value = theme ? getComputedStyle(theme).getPropertyValue(token).trim() : "";
   return value || fallback;
 }
+import { hideOutlineLabel, outlineColor, shouldFitNearby, CITY_ZOOM, NEARBY_MAX_ZOOM } from "./requests/nearby";
 import type { TerritoryPoint } from "@/app/types/territory";
 import type {
   ManagedTerritory,
@@ -77,6 +78,10 @@ type Props = {
   boundaryClosed?: boolean;
   /** Other reps' areas. Outlines and owner names only. Never handles, never selectable. */
   basemap?: ManagedTerritory[];
+  /** Skip the first fit of every loaded area. The request screen fits neighbors once instead. */
+  deferInitialFit?: boolean;
+  /** Points to frame once when they arrive, and again when nonce changes via Show nearby. */
+  nearby?: { token: string; points: TerritoryPoint[]; nonce: number; tracing: boolean } | null;
   onPanChange?: (pan: boolean) => void;
   onStatus?: (message: string) => void;
 };
@@ -105,6 +110,11 @@ export default function TerritoryMap(props: Props) {
   const closed = useRef(false);
   /** True while this component moves the map itself, so it is not mistaken for the rep. */
   const ownMove = useRef(false);
+  const userMoved = useRef(false);
+  const fittedNearby = useRef("");
+  const nearbyNonce = useRef(0);
+  const basemapLabels = useRef<{ polygon: L.Polygon; name: string }[]>([]);
+  const refreshLabelsRef = useRef<() => void>(() => {});
   const lastPlace = useRef<Place | null>(null);
   const sheetWasOpen = useRef(props.sheetOpen !== false);
   const inset = props.bottomInset || 0;
@@ -180,10 +190,13 @@ export default function TerritoryMap(props: Props) {
     const observer = new ResizeObserver(() => m.invalidateSize());
     observer.observe(root.current);
     const noteUserMove = () => {
-      if (closed.current && !ownMove.current) handsOff.current = true;
+      if (ownMove.current) return;
+      userMoved.current = true;
+      if (closed.current) handsOff.current = true;
     };
     m.on("dragstart", noteUserMove);
     m.on("zoomstart", noteUserMove);
+    m.on("moveend", () => refreshLabelsRef.current());
     return () => {
       observer.disconnect();
       container.removeEventListener("pointerdown", pointerDown, true);
@@ -344,15 +357,18 @@ export default function TerritoryMap(props: Props) {
   useEffect(() => {
     if (!overlays.current || !map.current) return;
     overlays.current.clearLayers();
+    const labels: { polygon: L.Polygon; name: string }[] = [];
     (props.basemap || []).forEach((t) => {
       if (t.polygon.length < 3 || !t.userName) return;
       const polygon = L.polygon(
         t.polygon.map((p) => [p.lat, p.lng]),
-        { color: t.userColor || "#476E88", weight: 2, fillOpacity: 0.12, interactive: false }
+        { color: outlineColor(t.userColor || "#476E88"), weight: 2, fillOpacity: 0.12, interactive: false }
       );
-      polygon.bindTooltip(t.userName, { permanent: true, direction: "center", className: "rt-owner-label", opacity: 1 });
+      polygon.bindTooltip(t.userName, { permanent: true, direction: "center", className: "rt-owner-label", opacity: 1, interactive: false });
       overlays.current!.addLayer(polygon);
+      labels.push({ polygon, name: t.userName });
     });
+    basemapLabels.current = labels;
     props.territories.forEach((t) => {
       if (t.polygon.length < 3) return;
       const polygon = L.polygon(
@@ -380,7 +396,7 @@ export default function TerritoryMap(props: Props) {
         fitOptions(17, 42)
       );
       firstFit.current = true;
-    } else if (!firstFit.current && props.territories.length) {
+    } else if (!props.deferInitialFit && !firstFit.current && props.territories.length) {
       const points = props.territories.flatMap((t) =>
         t.polygon.map((p) => L.latLng(p.lat, p.lng))
       );
@@ -389,7 +405,8 @@ export default function TerritoryMap(props: Props) {
       firstFit.current = true;
     }
     if (!props.selectedId) selectedFit.current = "";
-  }, [props.territories, props.basemap, props.selectedId, props.drawing, props.overlapId, inset]);
+    refreshLabelsRef.current();
+  }, [props.territories, props.basemap, props.selectedId, props.drawing, props.overlapId, inset, props.deferInitialFit]);
   useEffect(() => {
     if (!draft.current) return;
     draft.current.clearLayers();
@@ -532,6 +549,38 @@ export default function TerritoryMap(props: Props) {
       ownMove.current = false;
     }
   }
+  function refreshLabels() {
+    const m = map.current;
+    const container = root.current;
+    if (!m || !container) return;
+    const handles = propsRef.current.points.map((point) => {
+      const spot = m.latLngToContainerPoint([point.lat, point.lng]);
+      return { x: spot.x, y: spot.y };
+    });
+    const obstacles: { left: number; top: number; right: number; bottom: number }[] = [];
+    const host = container.parentElement;
+    const base = container.getBoundingClientRect();
+    host?.querySelectorAll(".rt-map-actions button, .rt-north, .rt-pan-draw, .rt-map-hint, .rt-nearby, .leaflet-control-zoom, .leaflet-control-attribution").forEach((node) => {
+      if (!(node instanceof HTMLElement)) return;
+      const rect = node.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      obstacles.push({ left: rect.left - base.left, top: rect.top - base.top, right: rect.right - base.left, bottom: rect.bottom - base.top });
+    });
+    for (const entry of basemapLabels.current) {
+      const bounds = entry.polygon.getBounds();
+      if (!bounds.isValid()) continue;
+      const nw = m.latLngToContainerPoint(bounds.getNorthWest());
+      const se = m.latLngToContainerPoint(bounds.getSouthEast());
+      const hide = hideOutlineLabel({
+        box: { left: Math.min(nw.x, se.x), top: Math.min(nw.y, se.y), right: Math.max(nw.x, se.x), bottom: Math.max(nw.y, se.y) },
+        name: entry.name,
+        handles,
+        obstacles,
+      });
+      entry.polygon.getTooltip()?.getElement()?.classList.toggle("is-hidden", hide);
+    }
+  }
+  refreshLabelsRef.current = refreshLabels;
   async function locate() {
     setMessage("Finding your location…");
     try {
@@ -542,6 +591,36 @@ export default function TerritoryMap(props: Props) {
       setMessage("Location is unavailable. Move the map to your neighborhood.");
     }
   }
+  useEffect(() => {
+    const m = map.current;
+    const nearby = props.nearby;
+    if (!m || !nearby || nearby.points.length < 2) return;
+    if (nearby.tracing && nearby.nonce === nearbyNonce.current) {
+      fittedNearby.current = nearby.token;
+      return;
+    }
+    const reason = nearby.nonce !== nearbyNonce.current ? "button" : "arrive";
+    if (!shouldFitNearby({
+      reason,
+      tracing: nearby.tracing,
+      userMoved: userMoved.current,
+      alreadyFit: fittedNearby.current === nearby.token,
+    })) return;
+    nearbyNonce.current = nearby.nonce;
+    fittedNearby.current = nearby.token;
+    ownMove.current = true;
+    try {
+      const bounds = L.latLngBounds(nearby.points.map((point) => [point.lat, point.lng] as [number, number]));
+      if (!bounds.isValid()) return;
+      const shell = root.current?.closest(".rt-shell") as HTMLElement | null;
+      const chrome = shell ? Number.parseFloat(getComputedStyle(shell).getPropertyValue("--rt-bottom-chrome")) : 0;
+      const bottom = Number.isFinite(chrome) && chrome > 0 ? chrome + 12 : 120;
+      m.fitBounds(bounds, { paddingTopLeft: [24, 88], paddingBottomRight: [24, bottom], maxZoom: NEARBY_MAX_ZOOM, animate: false });
+      if (m.getZoom() < CITY_ZOOM) m.setZoom(CITY_ZOOM);
+    } finally {
+      ownMove.current = false;
+    }
+  }, [props.nearby]);
   return (
     <div className={`rt-map-wrap${props.drawing ? " rt-drawing" : ""}`}>
       <div

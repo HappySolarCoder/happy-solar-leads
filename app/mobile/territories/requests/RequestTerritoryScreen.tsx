@@ -10,6 +10,7 @@ import PlaceSearch, { type Place } from "../PlaceSearch";
 import TerritorySheet from "../TerritorySheet";
 import { decideBoundary } from "../assignFlow";
 import { cornerCountLabel, rectangleCorners, type DrawingTool } from "../drawing";
+import { centroid, nearbyFitPoints } from "./nearby";
 import { cachedOutlines, loadSessionOutlines, outlinesForOthers, ownAreaIds, type TerritoryOutline } from "./outlines";
 import { isDeviceOnline } from "@/app/utils/connectivity";
 import type { RequestRecord, RequesterApi } from "./model";
@@ -57,6 +58,8 @@ export default function RequestTerritoryScreen({
   const lock = useRef(false);
   const store = useRef(defaultStore());
   const [locked, setLocked] = useState(false);
+  const [nearbyNonce, setNearbyNonce] = useState(0);
+  const shellRef = useRef<HTMLDivElement>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -99,6 +102,34 @@ export default function RequestTerritoryScreen({
       live = false;
     };
   }, [api, preview, basemap.length]);
+  useEffect(() => {
+    const root = shellRef.current;
+    if (!root) return;
+    const apply = () => {
+      const motion = root.querySelector(".rt-sheet-motion");
+      if (!motion) return;
+      const sheetTop = motion.getBoundingClientRect().top;
+      const lift = Math.max(0, Math.ceil(window.innerHeight - sheetTop));
+      root.style.setProperty("--rt-bottom-chrome", `${lift + 8}px`);
+      const attr = root.querySelector(".leaflet-bottom.leaflet-right");
+      const map = attr?.closest(".rt-map");
+      if (attr instanceof HTMLElement && map) {
+        const mapBottom = map.getBoundingClientRect().bottom;
+        attr.style.bottom = `${Math.max(0, Math.ceil(mapBottom - sheetTop) + 8)}px`;
+      }
+    };
+    apply();
+    const observer = new ResizeObserver(apply);
+    observer.observe(root);
+    const motion = root.querySelector(".rt-sheet-motion");
+    if (motion) observer.observe(motion);
+    const mutations = new MutationObserver(apply);
+    mutations.observe(root, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      mutations.disconnect();
+    };
+  }, [complete, collapsed, tool]);
 
   const mapAreas: ManagedTerritory[] = useMemo(
     () =>
@@ -121,6 +152,16 @@ export default function RequestTerritoryScreen({
     if (!mine && !listError) return [];
     return outlinesForOthers(remote, ownAreaIds(mine || []));
   }, [basemap, mine, listError, remote]);
+
+  const tracing = !complete && (tool === "freehand" || points.length > 0);
+  const nearby = useMemo(() => {
+    const own = mapAreas.flatMap((area) => area.polygon);
+    const origin = own.length >= 3 ? centroid(own) : { lat: 43.1566, lng: -77.6088 };
+    if (!outlines.length && own.length < 3) return null;
+    const pointsForFit = nearbyFitPoints({ origin, own: own.length >= 3 ? own : undefined, outlines });
+    const token = `${origin.lat.toFixed(3)},${origin.lng.toFixed(3)}:${outlines.map((area) => area.id).sort().join(",")}`;
+    return { token, points: pointsForFit, nonce: nearbyNonce, tracing };
+  }, [mapAreas, outlines, nearbyNonce, tracing]);
 
   const reference = useMemo(
     () => [
@@ -224,7 +265,7 @@ export default function RequestTerritoryScreen({
   }
 
   return (
-    <div className="rt-shell rt-request">
+    <div className={`rt-shell rt-request${tool === "freehand" && !complete ? " is-drawing-freehand" : ""}`} ref={shellRef}>
       <header className="rt-header">
         <Link href={backHref} aria-label="Back">
           <ArrowLeft size={22} />
@@ -260,7 +301,12 @@ export default function RequestTerritoryScreen({
               version: area.id,
             }))}
             onSelect={setSelected}
+            deferInitialFit
+            nearby={nearby}
           />
+          <button type="button" className="rt-nearby" disabled={tracing} onClick={() => setNearbyNonce((value) => value + 1)}>
+            Show nearby
+          </button>
           <ul className="rt-owner-names" aria-label="Other territories">
             {outlines.map((area) => <li key={area.id}>{area.userName}</li>)}
           </ul>
@@ -289,9 +335,6 @@ export default function RequestTerritoryScreen({
                   <Undo2 size={16} />
                   {tool === "corners" ? "Undo" : "Clear"}
                 </button>
-                <span aria-live="polite">
-                  {tool === "rectangle" ? (points.length ? "Tap opposite corner" : "Tap first corner") : tool === "corners" ? cornerCountLabel(points.length) : "Trace & lift to finish"}
-                </span>
                 {tool === "corners" && (
                   <button className="rt-primary" disabled={points.length < 3 || busy} onClick={() => finish(points)}>
                     Done <Check size={16} />
