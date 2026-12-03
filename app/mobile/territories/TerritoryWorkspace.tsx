@@ -64,6 +64,7 @@ import {
   planFinishPoll,
   recentChipCommitsAssign,
   resolvedTerritoryName,
+  territoryPlural,
   START_OVER_UNCONFIRMED,
   versionProbe,
   youDetail,
@@ -208,7 +209,7 @@ export default function TerritoryWorkspace({
       detail: youDetail(
         data.actor.id,
         m.id,
-        `${counts.get(m.id) || 0} territories · ${m.team || m.role || "Team member"}`,
+        `${counts.get(m.id) || 0} ${territoryPlural(counts.get(m.id) || 0)} · ${m.team || m.role || "Team member"}`,
       ),
     }));
   }, [data.members, data.territories, data.actor.id]);
@@ -948,6 +949,29 @@ export default function TerritoryWorkspace({
     return () => observer.disconnect();
   }, [collapsed, mode, boundaryComplete, reassigning]);
   useEffect(() => {
+    const shell = document.querySelector(".rt-shell");
+    if (!(shell instanceof HTMLElement)) return;
+    const drawing = mode === "draw" && !boundaryComplete;
+    if (drawing) shell.dataset.drawing = "1";
+    else delete shell.dataset.drawing;
+    const panel = shell.querySelector(".rt-map-drawing-tools");
+    if (!(panel instanceof HTMLElement)) {
+      shell.style.removeProperty("--rt-draw-tools-h");
+      return;
+    }
+    const apply = () => {
+      shell.style.setProperty("--rt-draw-tools-h", `${Math.ceil(panel.getBoundingClientRect().height)}px`);
+    };
+    apply();
+    const observer = new ResizeObserver(apply);
+    observer.observe(panel);
+    return () => {
+      observer.disconnect();
+      shell.style.removeProperty("--rt-draw-tools-h");
+      delete shell.dataset.drawing;
+    };
+  }, [mode, boundaryComplete, points.length, drawingTool]);
+  useEffect(() => {
     if (!toast || toast.undoing || toast.error || toast.finishing) return;
     const left = toast.expiresAt - Date.now();
     if (left <= 0) {
@@ -1210,7 +1234,7 @@ export default function TerritoryWorkspace({
                   <h2>Your team’s areas</h2>
                   <p>Assign, reassign, rename, or remove areas for your team.</p>
                   <p>
-                    {data.territories.length} territories · {recipients.length}{" "}
+                    {data.territories.length} {territoryPlural(data.territories.length)} · {recipients.length}{" "}
                     available reps
                   </p>
                 </div>
