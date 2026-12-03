@@ -33,6 +33,29 @@ function rig(store: ClaimStore, opts: { postOk?: () => boolean; postDelay?: Prom
   };
 }
 
+
+/** Wait until the first claim() on this store has finished, so a second request can see the in-flight doc.
+ *  Starting the second request after a fixed 30 ms was racing the emulator: both transactions could open
+ *  before either wrote, and the emulator then deadlocked on the claim doc (real Firestore retries one). */
+function withFirstClaim(store: ClaimStore): { store: ClaimStore; firstClaim: Promise<void> } {
+  let settle!: () => void;
+  const firstClaim = new Promise<void>((res) => { settle = res; });
+  let n = 0;
+  return {
+    firstClaim,
+    store: {
+      peek: (uid, key, fingerprint, now) => store.peek(uid, key, fingerprint, now),
+      markSent: (uid, key, now) => store.markSent(uid, key, now),
+      release: (uid, key) => store.release(uid, key),
+      async claim(uid, key, fingerprint, now) {
+        const result = await store.claim(uid, key, fingerprint, now);
+        if (++n === 1) settle();
+        return result;
+      },
+    },
+  };
+}
+
 const stores: Array<[string, () => ClaimStore]> = [
   ['memory store', () => memoryClaimStore()],
   ['Firestore claim store', () => firestoreClaimStore(getFirestore(initializeApp({ projectId: `demo-claims-${process.pid}-${++n}` }, `k${n}`)))],
@@ -42,10 +65,14 @@ for (const [label, make] of stores) {
   describe(`scheduling idempotency: ${label}`, { concurrency: 1 }, () => {
     it('a double tap (two requests at once, same key) posts once', async () => {
       let release!: () => void;
-      const r = rig(make(), { postDelay: new Promise<void>((res) => { release = res; }) });
+      const { store, firstClaim } = withFirstClaim(make());
+      const r = rig(store, { postDelay: new Promise<void>((res) => { release = res; }) });
       const key = randomUUID();
       const a = r.send(base, key);
-      await new Promise((res) => setTimeout(res, 30));
+      await Promise.race([
+        firstClaim,
+        new Promise((_, rej) => setTimeout(() => rej(new Error('timed out waiting for the first claim; the claim transaction may have deadlocked')), 8000)),
+      ]);
       const b = await r.send(base, key);
       assert.equal(b.status, 409, 'second request sees it in flight');
       assert.match(b.body.error!, /already being sent/);
