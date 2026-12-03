@@ -187,6 +187,16 @@ function shiftInside(box: PixelBox, view: PixelBox): PixelBox | null {
 
 export type PlacedLabel = { id: string; hidden: boolean; box: PixelBox | null };
 
+/** The part of an outline that is actually on the map above the chrome. Null when it is under 20px. */
+export function visibleOutline(box: PixelBox, view: PixelBox, min = 20): PixelBox | null {
+  const left = Math.max(box.left, view.left);
+  const top = Math.max(box.top, view.top);
+  const right = Math.min(box.right, view.right);
+  const bottom = Math.min(box.bottom, view.bottom);
+  if (right - left < min || bottom - top < min) return null;
+  return { left, top, right, bottom };
+}
+
 /** Offset from the polygon centroid (not the bounds centre) to the planned label centre. */
 export function labelOffset(box: PixelBox, anchor: { x: number; y: number }): [number, number] {
   return [(box.left + box.right) / 2 - anchor.x, (box.top + box.bottom) / 2 - anchor.y];
@@ -205,6 +215,8 @@ export function placeOutlineLabels(input: {
   outlines: { id: string; name: string; box: PixelBox; width?: number; height?: number }[];
   handles: { x: number; y: number }[];
   obstacles?: PixelBox[];
+  /** Own areas and the draft. They block outside labels, not a name centered in a large outline. */
+  shapes?: PixelBox[];
   viewport: PixelBox;
   origin?: { x: number; y: number };
   handleRadius?: number;
@@ -223,13 +235,20 @@ export function placeOutlineLabels(input: {
   });
   const taken: PixelBox[] = [];
   const chosen = new Map<string, PlacedLabel>();
-  const blocks = (box: PixelBox, others: PixelBox[]) => {
+  const blocks = (box: PixelBox, small: boolean, others: PixelBox[]) => {
     for (const handle of input.handles) {
       if (hits(box, { left: handle.x - radius, top: handle.y - radius, right: handle.x + radius, bottom: handle.y + radius })) return true;
     }
-    return obstacles.some((obstacle) => hits(box, obstacle)) || others.some((other) => hits(box, other)) || taken.some((label) => hits(box, label));
+    if (obstacles.some((obstacle) => hits(box, obstacle)) || taken.some((label) => hits(box, label))) return true;
+    if (!small) return false;
+    return others.some((other) => hits(box, other)) || (input.shapes ?? []).some((shape) => hits(box, shape));
   };
   for (const outline of ordered) {
+    const visible = visibleOutline(outline.box, input.viewport);
+    if (!visible) {
+      chosen.set(outline.id, { id: outline.id, hidden: true, box: null });
+      continue;
+    }
     const guessed = outlineLabelSize(outline.name);
     const size = {
       width: Math.min(LABEL_MAX_WIDTH, outline.width && outline.width > 0 ? outline.width : guessed.width),
@@ -252,7 +271,8 @@ export function placeOutlineLabels(input: {
     let box: PixelBox | null = null;
     for (const side of sides) {
       const next = shiftInside(side, input.viewport);
-      if (!next || blocks(next, others)) continue;
+      if (!next || blocks(next, small, others)) continue;
+      if (!small && !hits(next, visible)) continue;
       box = next;
       break;
     }

@@ -19,6 +19,7 @@ import {
   selectNearby,
   shouldFitNearby,
   SLATE,
+  visibleOutline,
 } from "../../app/mobile/territories/requests/nearby.ts";
 import RequestTerritoryScreen from "../../app/mobile/territories/requests/RequestTerritoryScreen.tsx";
 import type { TerritoryOutline } from "../../app/mobile/territories/requests/outlines.ts";
@@ -190,6 +191,44 @@ test("measured label size, centroid anchor, centred clamp, and other outlines", 
   assert.equal(root, host);
   assert.equal(root.querySelectorAll(".rt-nearby").length, 1);
   assert.equal(map.parentElement?.querySelectorAll(".rt-nearby").length, 0);
+});
+
+test("large names stay inside their shape, small names avoid the own area, and off-screen outlines have no label", () => {
+  const view = { left: 0, top: 0, right: 400, bottom: 600 };
+  const large = placeOutlineLabels({
+    outlines: [
+      { id: "b", name: "Rep B", box: { left: 40, top: 40, right: 240, bottom: 240 }, width: 52, height: 34 },
+      { id: "i", name: "Rep I", box: { left: 80, top: 80, right: 320, bottom: 300 }, width: 52, height: 34 },
+    ],
+    handles: [],
+    viewport: view,
+  });
+  assert.equal(large.every((item) => item.hidden === false), true);
+  const own = { left: 160, top: 40, right: 250, bottom: 86 };
+  const riley = placeOutlineLabels({
+    outlines: [{ id: "riley", name: "Riley Chen", box: { left: 190, top: 90, right: 222, bottom: 122 } }],
+    handles: [],
+    shapes: [own],
+    viewport: view,
+  })[0];
+  assert.equal(riley.hidden, false);
+  assert.ok(riley.box);
+  assert.equal(riley.box.left < own.right && riley.box.right > own.left && riley.box.top < own.bottom && riley.box.bottom > own.top, false);
+  assert.ok(riley.box.top >= 122);
+  const off = placeOutlineLabels({
+    outlines: [{ id: "h", name: "Rep H", box: { left: 520, top: 80, right: 700, bottom: 200 }, width: 52, height: 34 }],
+    handles: [],
+    viewport: view,
+  })[0];
+  assert.equal(off.hidden, true);
+  const sliver = placeOutlineLabels({
+    outlines: [{ id: "h2", name: "Rep H", box: { left: 390, top: 80, right: 500, bottom: 200 }, width: 52, height: 34 }],
+    handles: [],
+    viewport: view,
+  })[0];
+  assert.equal(sliver.hidden, true);
+  assert.equal(visibleOutline({ left: 390, top: 80, right: 500, bottom: 200 }, view), null);
+  assert.ok(visibleOutline({ left: 100, top: 100, right: 180, bottom: 180 }, view));
 });
 
 test("request controls stay at least as tall as 185 and the attribution sits above the sheet", () => {

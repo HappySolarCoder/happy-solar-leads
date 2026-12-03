@@ -607,10 +607,25 @@ export default function TerritoryMap(props: Props) {
           return { x: sum.x + spot.x, y: sum.y + spot.y };
         }, { x: 0, y: 0 })
       : undefined;
+    const shapeOf = (points: { lat: number; lng: number }[]) => {
+      if (points.length < 3) return null;
+      const spots = points.map((point) => m.latLngToContainerPoint([point.lat, point.lng]));
+      return {
+        left: Math.min(...spots.map((spot) => spot.x)),
+        top: Math.min(...spots.map((spot) => spot.y)),
+        right: Math.max(...spots.map((spot) => spot.x)),
+        bottom: Math.max(...spots.map((spot) => spot.y)),
+      };
+    };
+    const shapes = [
+      ...propsRef.current.territories.map((area) => shapeOf(area.polygon)),
+      shapeOf(propsRef.current.points),
+    ].filter((shape): shape is { left: number; top: number; right: number; bottom: number } => !!shape);
     const placed = placeOutlineLabels({
       outlines,
       handles,
       obstacles,
+      shapes,
       viewport: { left: 0, top: 0, right: container.clientWidth, bottom: Math.max(24, container.clientHeight - chrome) },
       origin: origin && own.length ? { x: origin.x / own.length, y: origin.y / own.length } : undefined,
     });
