@@ -24,6 +24,11 @@ type Operation = {
 /** Stable machine-readable reason for an error response. The `error` text is unchanged (14.31 phones match it). */
 export function territoryErrorCode(status: number, message: string): string {
     if (status === 401) return 'sign_in';
+    if (/pending territory requests/.test(message)) return 'request_cap';
+    if (/Test accounts cannot/.test(message)) return 'test_account';
+    if (/account is not approved/.test(message)) return 'not_approved';
+    if (/request id is already in use|was denied while/.test(message)) return 'request_conflict';
+    if (/already being assigned/.test(message)) return 'approval_in_progress';
     if (/Choose a rep/.test(message)) return 'rep_required';
     if (/overlaps a saved (territory|area)/.test(message)) return 'overlap';
     if (/already used for another assignment/.test(message)) return 'request_conflict';
@@ -57,7 +62,7 @@ export function storedPolygon(value: unknown): TerritoryPoint[] {
     return (value as TerritoryPoint[]).map((p) => ({ lat: p.lat, lng: p.lng }));
 }
 export const validTerritoryId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && Buffer.byteLength(v, 'utf8') <= 1500 && !v.includes('/') && v !== '.' && v !== '..';
-const revision = (d: DocumentSnapshot) => d.updateTime ? `${d.updateTime.seconds}:${d.updateTime.nanoseconds}` : '';
+export const revision = (d: DocumentSnapshot) => d.updateTime ? `${d.updateTime.seconds}:${d.updateTime.nanoseconds}` : '';
 function person(d: DocumentSnapshot): TerritoryMember { const v = d.data() || {}; return { ...v, id: d.id, name: v.name || 'Unnamed rep', color: /^#[0-9a-f]{6}$/i.test(v.color) ? v.color : '#587E98' }; }
 function cursor(value: unknown): Cursor | null { if (value == null)
     return null; const c = value as Cursor; if (!Number.isFinite(c.lat) || !validTerritoryId(c.id))

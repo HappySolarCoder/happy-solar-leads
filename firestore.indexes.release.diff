@@ -1,0 +1,75 @@
+--- live-indexes-20261202.json (29 READY indexes, normalized to firestore.indexes.json format)
++++ firestore.indexes.json
+@@ -477,6 +477,72 @@
+           "order": "DESCENDING"
+         }
+       ]
++    },
++    {
++      "collectionGroup": "leads",
++      "queryScope": "COLLECTION",
++      "fields": [
++        {
++          "fieldPath": "lat",
++          "order": "ASCENDING"
++        }
++      ]
++    },
++    {
++      "collectionGroup": "leads",
++      "queryScope": "COLLECTION",
++      "fields": [
++        {
++          "fieldPath": "claimedBy",
++          "order": "ASCENDING"
++        },
++        {
++          "fieldPath": "createdAt",
++          "order": "DESCENDING"
++        }
++      ]
++    },
++    {
++      "collectionGroup": "fieldSyncReports",
++      "queryScope": "COLLECTION",
++      "fields": [
++        {
++          "fieldPath": "reasonCode",
++          "order": "ASCENDING"
++        },
++        {
++          "fieldPath": "createdAt",
++          "order": "DESCENDING"
++        }
++      ]
++    },
++    {
++      "collectionGroup": "territoryRequests",
++      "queryScope": "COLLECTION",
++      "fields": [
++        {
++          "fieldPath": "status",
++          "order": "ASCENDING"
++        },
++        {
++          "fieldPath": "createdAt",
++          "order": "DESCENDING"
++        }
++      ]
++    },
++    {
++      "collectionGroup": "territoryRequests",
++      "queryScope": "COLLECTION",
++      "fields": [
++        {
++          "fieldPath": "requesterUid",
++          "order": "ASCENDING"
++        },
++        {
++          "fieldPath": "createdAt",
++          "order": "DESCENDING"
++        }
++      ]
+     }
+   ],
+   "fieldOverrides": []

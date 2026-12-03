@@ -367,7 +367,9 @@ async function seed(env: RulesTestEnvironment): Promise<void> {
     await db.collection('homeowners').doc('h1').set({ geohash: 'dr5regw3p' });
     await db.collection('homeowners').doc('h2').set({ geohash: 'dr5regw3q' });
     await db.collection('dispositions').doc('not-home').set({ label: 'Not Home' });
-    await db.collection('adminSettings').doc('global').set({
+    // The webhook is server-only (serverSettings, deny-all). adminSettings/global holds only what reps may read.
+    await db.collection('adminSettings').doc('global').set({ schedulingManagerPhone: '(555) 010-0123', notificationType: 'discord' });
+    await db.collection('serverSettings').doc('notifications').set({
       notificationWebhook: 'https://example.invalid/webhook/not-a-secret',
     });
     await db.collection('easterEggs').doc('egg-1').set({ active: true });
@@ -639,6 +641,12 @@ function cases(): RuleCase[] {
       testData: true, claimedBy: 'realSetter', setterId: 'realSetter', territoryId: 'TEST-appreview-territory', status: 'new',
     }), expectTight: 'deny' },
     { id: 'setter history create', uid: 'realSetter', run: (db) => db.collection('disposition_history').doc('hist-setter').set({ userId: 'realSetter' }), expectTight: 'allow' },
+    { id: 'setter serverSettings webhook', uid: 'realSetter', run: (db) => db.collection('serverSettings').doc('notifications').get(), expectTight: 'deny' },
+    { id: 'closer serverSettings webhook', uid: 'closer', run: (db) => db.collection('serverSettings').doc('notifications').get(), expectTight: 'deny' },
+    { id: 'manager serverSettings webhook', uid: 'manager', run: (db) => db.collection('serverSettings').doc('notifications').get(), expectTight: 'deny' },
+    { id: 'admin serverSettings webhook read', uid: 'admin', run: (db) => db.collection('serverSettings').doc('notifications').get(), expectTight: 'deny' },
+    { id: 'admin serverSettings webhook write', uid: 'admin', run: (db) => db.collection('serverSettings').doc('notifications').set({ notificationWebhook: 'x' }), expectTight: 'deny' },
+    { id: 'setter serverSettings list', uid: 'realSetter', run: (db) => db.collection('serverSettings').get(), expectTight: 'deny' },
     { id: 'setter adminSettings', uid: 'realSetter', run: (db) => db.collection('adminSettings').doc('global').get(), expectTight: 'allow' },
     { id: 'setter dispositions', uid: 'realSetter', run: (db) => db.collection('dispositions').get(), expectTight: 'allow' },
     { id: 'setter own territory', uid: 'realSetter', run: (db) => db.collection('territories').doc('realTerritory').get(), expectTight: 'allow' },
@@ -807,7 +815,9 @@ async function open(projectId: string, rules: string): Promise<RulesTestEnvironm
 }
 
 describe('firestore rules', { concurrency: 1 }, () => {
-  it('matches the tightened matrix and never allows what the deployed rules deny', async () => {
+  // The matrix asserts main's tightened ruleset (live + #171 + #187 + more). It does not apply to firestore.rules.release,
+  // which is covered by release-rules.test.ts plus the RULES_FILE runs of the two territory rules tests.
+  it('matches the tightened matrix and never allows what the deployed rules deny', { skip: process.env.RULES_FILE ? 'RULES_FILE set: the matrix asserts main\'s rules, not the release candidate' : false }, async () => {
     const deployed = await open('demo-rules-deployed', DEPLOYED);
     const tight = await open('demo-rules-tight', TIGHT);
     const deployedClients = new Map<string, Firestore>();

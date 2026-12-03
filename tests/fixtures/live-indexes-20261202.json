@@ -1,0 +1,712 @@
+[
+  {
+    "collectionGroup": "powerline_leads",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "stage",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "assignedAgent",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "listId",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "searchNgrams",
+        "arrayConfig": "CONTAINS"
+      },
+      {
+        "fieldPath": "createdAt",
+        "order": "DESCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "DESCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/powerline_leads/indexes/CICAgNiav4AJ"
+  },
+  {
+    "collectionGroup": "powerline_leads",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "searchNgrams",
+        "arrayConfig": "CONTAINS"
+      },
+      {
+        "fieldPath": "createdAt",
+        "order": "DESCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "DESCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/powerline_leads/indexes/CICAgLjy8IAJ"
+  },
+  {
+    "collectionGroup": "powerline_leads",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "stage",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "searchNgrams",
+        "arrayConfig": "CONTAINS"
+      },
+      {
+        "fieldPath": "createdAt",
+        "order": "DESCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "DESCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/powerline_leads/indexes/CICAgLiIkYMJ"
+  },
+  {
+    "collectionGroup": "powerline_leads",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "assignedAgent",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "listId",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "searchNgrams",
+        "arrayConfig": "CONTAINS"
+      },
+      {
+        "fieldPath": "createdAt",
+        "order": "DESCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "DESCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/powerline_leads/indexes/CICAgNjp5ZMJ"
+  },
+  {
+    "collectionGroup": "powerline_call_history",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "agentId",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "timestamp",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "ASCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/powerline_call_history/indexes/CICAgPjChIAK"
+  },
+  {
+    "collectionGroup": "powerline_leads",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "stage",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "createdAt",
+        "order": "DESCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "DESCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/powerline_leads/indexes/CICAgNiav4AK"
+  },
+  {
+    "collectionGroup": "disposition_history",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "userId",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "createdAt",
+        "order": "DESCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "DESCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/disposition_history/indexes/CICAgJim14AK"
+  },
+  {
+    "collectionGroup": "powerline_leads",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "stage",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "assignedAgent",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "listId",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "createdAt",
+        "order": "DESCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "DESCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/powerline_leads/indexes/CICAgLjy8IAK"
+  },
+  {
+    "collectionGroup": "leads",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "status",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "solarCategory",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "ASCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/leads/indexes/CICAgOjXh4EK"
+  },
+  {
+    "collectionGroup": "powerline_leads",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "stage",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "assignedAgent",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "createdAt",
+        "order": "DESCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "DESCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/powerline_leads/indexes/CICAgNiroIEK"
+  },
+  {
+    "collectionGroup": "leads",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "assignedTo",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "lat",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "ASCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/leads/indexes/CICAgJj7z4EK"
+  },
+  {
+    "collectionGroup": "powerline_leads",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "stage",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "listId",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "searchNgrams",
+        "arrayConfig": "CONTAINS"
+      },
+      {
+        "fieldPath": "createdAt",
+        "order": "DESCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "DESCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/powerline_leads/indexes/CICAgLiT6IEK"
+  },
+  {
+    "collectionGroup": "powerline_leads",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "assignedAgent",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "createdAt",
+        "order": "DESCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "DESCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/powerline_leads/indexes/CICAgNjpgYIK"
+  },
+  {
+    "collectionGroup": "powerline_leads",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "listId",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "searchNgrams",
+        "arrayConfig": "CONTAINS"
+      },
+      {
+        "fieldPath": "createdAt",
+        "order": "DESCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "DESCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/powerline_leads/indexes/CICAgLjRyYIK"
+  },
+  {
+    "collectionGroup": "disposition_history",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "newDisposition",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "createdAt",
+        "order": "DESCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "DESCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/disposition_history/indexes/CICAgJjF9oIK"
+  },
+  {
+    "collectionGroup": "powerline_leads",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "assignedAgent",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "listId",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "createdAt",
+        "order": "DESCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "DESCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/powerline_leads/indexes/CICAgLiIkYMK"
+  },
+  {
+    "collectionGroup": "disposition_history",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "leadId",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "createdAt",
+        "order": "DESCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "DESCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/disposition_history/indexes/CICAgJiUpoMK"
+  },
+  {
+    "collectionGroup": "powerline_leads",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "assignedAgent",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "stage",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "ASCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/powerline_leads/indexes/CICAgPig2YMK"
+  },
+  {
+    "collectionGroup": "leads",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "setterId",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "lat",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "ASCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/leads/indexes/CICAgNi47oMK"
+  },
+  {
+    "collectionGroup": "powerline_leads",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "assignedAgent",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "searchNgrams",
+        "arrayConfig": "CONTAINS"
+      },
+      {
+        "fieldPath": "createdAt",
+        "order": "DESCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "DESCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/powerline_leads/indexes/CICAgJjmnIgK"
+  },
+  {
+    "collectionGroup": "powerline_leads",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "assignedAgent",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "phoneNgrams",
+        "arrayConfig": "CONTAINS"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "ASCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/powerline_leads/indexes/CICAgJiHgokK"
+  },
+  {
+    "collectionGroup": "powerline_leads",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "stage",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "assignedAgent",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "searchNgrams",
+        "arrayConfig": "CONTAINS"
+      },
+      {
+        "fieldPath": "createdAt",
+        "order": "DESCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "DESCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/powerline_leads/indexes/CICAgJiH2JAK"
+  },
+  {
+    "collectionGroup": "leads",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "claimedBy",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "lat",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "ASCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/leads/indexes/CICAgJjmiJEK"
+  },
+  {
+    "collectionGroup": "powerline_leads",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "stage",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "listId",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "createdAt",
+        "order": "DESCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "DESCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/powerline_leads/indexes/CICAgNjaxJEK"
+  },
+  {
+    "collectionGroup": "powerline_leads",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "hasPhone",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "createdAt",
+        "order": "DESCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "DESCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/powerline_leads/indexes/CICAgPjC4pEK"
+  },
+  {
+    "collectionGroup": "powerline_leads",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "assignedAgent",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "stage",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "lastDialedAt",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "ASCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/powerline_leads/indexes/CICAgLjRnZMK"
+  },
+  {
+    "collectionGroup": "powerline_call_history",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "agentId",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "result",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "ASCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/powerline_call_history/indexes/CICAgJjFqZMK"
+  },
+  {
+    "collectionGroup": "powerline_leads",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "listId",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "createdAt",
+        "order": "DESCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "DESCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/powerline_leads/indexes/CICAgNjp5ZMK"
+  },
+  {
+    "collectionGroup": "fieldKnockEvents",
+    "queryScope": "COLLECTION",
+    "apiScope": null,
+    "density": "SPARSE_ALL",
+    "state": "READY",
+    "fields": [
+      {
+        "fieldPath": "uid",
+        "order": "ASCENDING"
+      },
+      {
+        "fieldPath": "actionAt",
+        "order": "DESCENDING"
+      },
+      {
+        "fieldPath": "__name__",
+        "order": "DESCENDING"
+      }
+    ],
+    "name": "projects/gen-lang-client-0395385938/databases/(default)/collectionGroups/fieldKnockEvents/indexes/CICAgJiHlpgK"
+  }
+]

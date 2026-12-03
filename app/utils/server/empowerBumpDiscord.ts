@@ -6,7 +6,7 @@
 //    When set it wins, and if it is invalid nothing is posted (no fallback).
 // 2. The scheduling-manager webhook, resolved exactly like
 //    POST /api/notifications/discord: DISCORD_NOTIFICATION_WEBHOOK_URL env, else
-//    Firestore adminSettings/global.notificationWebhook (Raydar default DB).
+//    Firestore serverSettings/notifications.notificationWebhook (server-only; legacy adminSettings/global until migrated).
 // Never DISCORD_OPPORTUNITY_WEBHOOK_URL or the FMA channel. Neither configured
 // (or invalid): the event stays pending and only a status is logged.
 // Webhook URLs are never logged or returned.

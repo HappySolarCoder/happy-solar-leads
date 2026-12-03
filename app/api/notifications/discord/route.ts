@@ -5,8 +5,9 @@ import {
   postDiscordWebhook,
   resolveDiscordWebhookUrl,
 } from '@/app/utils/server/discordNotification';
+import { readStoredNotificationWebhook } from '@/app/utils/server/serverSettings';
+import { firestoreClaimStore } from '@/app/utils/server/notificationClaims';
 
-const SETTINGS_DOC_ID = 'global';
 
 export async function POST(request: NextRequest) {
   try {
@@ -20,7 +21,9 @@ export async function POST(request: NextRequest) {
     const result = await handleDiscordNotification({
       authorization: request.headers.get('authorization'),
       body,
+      idempotencyKey: request.headers.get('idempotency-key'),
       deps: {
+        claims: firestoreClaimStore(adminDb()),
         verifyIdToken: (token, checkRevoked) => adminAuth().verifyIdToken(token, checkRevoked),
         getUser: async (uid) => {
           const doc = await adminDb().collection('users').doc(uid).get();
@@ -29,8 +32,7 @@ export async function POST(request: NextRequest) {
         resolveWebhookUrl: () => resolveDiscordWebhookUrl({
           envValue: process.env.DISCORD_NOTIFICATION_WEBHOOK_URL,
           readStoredWebhook: async () => {
-            const snap = await adminDb().collection('adminSettings').doc(SETTINGS_DOC_ID).get();
-            return snap.exists ? snap.get('notificationWebhook') : null;
+            return readStoredNotificationWebhook(adminDb());
           },
         }),
         postDiscord: postDiscordWebhook,

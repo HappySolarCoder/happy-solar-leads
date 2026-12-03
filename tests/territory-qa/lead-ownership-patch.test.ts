@@ -19,7 +19,8 @@ describe('A-07: web reassignment never leaves a stale territoryId', () => {
   });
   it('every web assignment writer uses them', () => {
     assert.match(read('app/components/LeadAssignmentPanel.tsx'), /withManualAssignment\(/);
-    assert.equal((read('app/lead-management/page.tsx').match(/withManualAssignment\(/g) || []).length, 2, 'bulk assign + bulk unassign');
+    // Assign now goes through /api/territory-management (server), so only bulk unassign still writes ownership in the browser.
+    assert.equal((read('app/lead-management/page.tsx').match(/withManualAssignment\(/g) || []).length, 1, 'bulk unassign only');
     assert.match(read('app/components/UploadModal.tsx'), /withTerritoryAssignment\(/);
     assert.match(read('app/components/LeadMap.tsx'), /territoryId: territory\.id/);
   });

@@ -1,0 +1,108 @@
+'use client';
+// TEMPORARY QA HARNESS (not committed): the real LeadMap + real territory hook/sheet/toast against an in-memory fake server,
+// with the Lead Management header buttons reproduced. Query: ?hang=1 hangs the first save; ?slow=ms delays every reply.
+import dynamic from 'next/dynamic';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { boundaryForSaveDetailed, loadManagedTerritories, territoryErrorMessage, type TerritoryApiDeps } from '@/app/utils/territoryApi';
+import { TerritoryActionLayer } from '@/app/components/territory/TerritoryActionLayer';
+import { useTerritoryActions, type ManagedTerritory } from '@/app/components/territory/useTerritoryActions';
+import { MapPin, Users } from 'lucide-react';
+
+const LeadMap = dynamic(() => import('@/app/components/LeadMap'), { ssr: false });
+const CENTER: [number, number] = [33.4484, -112.074];
+const REPS = ['Ava Brooks', 'Ben Carter', 'Chloe Diaz', 'Dan Evans', 'Eli Foster', 'Fay Grant', 'Gus Harris', 'Hana Ito'].map((name, i) => ({ id: `rep${i}`, name, email: '', color: ['#e11d48', '#2563eb', '#16a34a', '#d97706', '#7c3aed', '#0891b2', '#db2777', '#65a30d'][i], role: 'setter' as const, createdAt: new Date(), isActive: true }));
+const LEADS = Array.from({ length: 120 }, (_, i) => ({ id: `L${i}`, name: `Home ${i}`, address: `${100 + i} Test St`, city: 'Phoenix', state: 'AZ', zip: '85001', lat: CENTER[0] + ((i % 12) - 6) * 0.0006, lng: CENTER[1] + (Math.floor(i / 12) - 5) * 0.0008, status: 'unclaimed' as const, createdAt: new Date() })).filter((l) => Math.abs(l.lat - CENTER[0]) > 0.0014 || Math.abs(l.lng - CENTER[1]) > 0.0018);
+
+type T = { id: string; userId: string; userName: string; userColor: string; polygon: { lat: number; lng: number }[]; leadIds: string[]; name: string; version: string; prev?: { userId: string; userName: string; userColor: string }; archived?: boolean; assignment: { done: boolean } };
+
+export default function Harness() {
+  const params = typeof window === 'undefined' ? new URLSearchParams() : new URLSearchParams(window.location.search);
+  const slow = Number(params.get('slow') || 0);
+  const hangOnce = useRef(params.get('hang') === '1');
+  const db = useRef<{ t: Record<string, T>; v: number; calls: unknown[] }>({ t: {}, v: 1, calls: [] });
+  if (typeof window !== 'undefined') (window as any).__qa = db.current;
+  const [viewMode, setViewMode] = useState<'map' | 'assignments'>('map');
+  const [mode, setMode] = useState<'assign' | 'unclaim'>('assign');
+  const [drawing, setDrawing] = useState(false);
+  const [territories, setTerritories] = useState<ManagedTerritory[]>([]);
+  const [err, setErr] = useState<string | null>(null);
+
+  const api: TerritoryApiDeps = useMemo(() => ({
+    token: async () => 'qa',
+    fetch: (async (url: string, init: RequestInit) => {
+      const s = db.current;
+      const body = init.body ? JSON.parse(String(init.body)) : null;
+      s.calls.push({ url, body });
+      const respond = async (data: unknown, status = 200) => { if (slow) await new Promise((r) => setTimeout(r, slow)); return new Response(JSON.stringify(data), { status }); };
+      if (body && hangOnce.current && ['begin-assignment', 'archive'].includes(body.action ?? 'archive')) {
+        hangOnce.current = false;
+        // Server finishes the work but the response never arrives (the ambiguous slow success).
+        if (body.action === 'begin-assignment' && body.kind === 'create') s.t[body.requestId] = { id: body.requestId, userId: body.userId, userName: REPS.find((r) => r.id === body.userId)!.name, userColor: '#2563eb', polygon: body.polygon, leadIds: [], name: body.name, version: String(s.v++), assignment: { done: true } };
+        return new Promise((_res, rej) => init.signal!.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' }))));
+      }
+      const u = new URL(url, 'http://x');
+      if (!body) {
+        if (u.searchParams.get('summary')) return respond({ territories: Object.values(s.t).filter((t) => !t.archived) });
+        const t = s.t[u.searchParams.get('version')!];
+        return respond({ id: t.id, version: t.version, archived: !!t.archived, assignment: { done: true } });
+      }
+      const rep = REPS.find((r) => r.id === body.userId);
+      if (body.action === 'begin-assignment' && body.kind === 'create') {
+        if (!s.t[body.requestId]) s.t[body.requestId] = { id: body.requestId, userId: body.userId, userName: rep!.name, userColor: rep!.color, polygon: body.polygon, leadIds: [], name: body.name, version: String(s.v++), assignment: { done: true } };
+        return respond({ id: body.requestId, operationId: body.requestId, changed: 17, skipped: 2, done: true });
+      }
+      if (body.action === 'begin-assignment' && body.kind === 'transfer') {
+        const t = s.t[body.id]; t.prev = { userId: t.userId, userName: t.userName, userColor: t.userColor };
+        Object.assign(t, { userId: rep!.id, userName: rep!.name, userColor: rep!.color, version: String(s.v++) });
+        return respond({ id: t.id, operationId: body.requestId, changed: 17, skipped: 0, done: true });
+      }
+      if (body.action === 'undo-assignment') {
+        const t = s.t[body.id];
+        if (t.prev) { Object.assign(t, t.prev, { version: String(s.v++) }); t.prev = undefined; } else t.archived = true;
+        return respond({ id: body.id, operationId: body.requestId, changed: 17, done: true });
+      }
+      if (body.action === 'restore') { const t = s.t[body.id]; t.archived = false; t.version = String(s.v++); return respond({ id: body.id, operationId: body.requestId, changed: 0, done: true }); }
+      if (body.action === 'archive') { s.t[body.id].archived = true; s.t[body.id].version = String(s.v++); return respond({ id: body.id }); }
+      return respond({ error: 'unknown' }, 400);
+    }) as typeof fetch,
+  }), [slow]);
+
+  const refresh = useCallback(async () => setTerritories(await loadManagedTerritories(api)), [api]);
+  const roster = REPS.map((r) => ({ id: r.id, name: r.name }));
+  const actions = useTerritoryActions({ api, roster, territories, reload: refresh, refreshTerritories: refresh });
+
+  const onDrawn = async (leadIds: string[], polygon: [number, number][]) => {
+    setDrawing(false);
+    if (mode !== 'assign' || polygon.length < 3) return;
+    try { const d = boundaryForSaveDetailed(polygon); setErr(null); actions.startAssign(d.boundary, d.notice, leadIds.length); } catch (e) { setErr(territoryErrorMessage(e)); }
+  };
+
+  return (
+    <div className="h-screen flex flex-col bg-white overflow-hidden">
+      <header className="bg-white border-b border-[#E2E8F0] px-2 py-3 flex-shrink-0">
+        <div className="flex flex-col items-center gap-2">
+          <h1 className="text-lg font-bold text-[#2D3748]">Lead Management</h1>
+          <div className="flex gap-1 bg-[#F7FAFC] rounded-lg p-1">
+            <button onClick={() => setViewMode('map')} className={`px-3 py-1.5 text-sm rounded-md font-medium flex items-center gap-1 ${viewMode === 'map' ? 'bg-white text-[#FF5F5A] shadow-sm' : 'text-[#718096]'}`}><MapPin className="w-4 h-4" />Map</button>
+            <button onClick={() => setViewMode('assignments')} className={`px-3 py-1.5 text-sm rounded-md font-medium flex items-center gap-1 ${viewMode === 'assignments' ? 'bg-white text-[#FF5F5A] shadow-sm' : 'text-[#718096]'}`}><Users className="w-4 h-4" />Assignments</button>
+          </div>
+          {viewMode === 'assignments' && (
+            <div className="flex gap-1 bg-[#F7FAFC] rounded-lg p-1">
+              <button onClick={() => { setMode('assign'); setDrawing(false); }} className={`px-2 py-1.5 text-xs rounded-md font-medium whitespace-nowrap ${mode === 'assign' ? 'bg-white text-[#FF5F5A] shadow-sm' : 'text-[#718096]'}`}>Assign Territory</button>
+              <button onClick={() => { setMode('unclaim'); setDrawing(false); }} className={`px-2 py-1.5 text-xs rounded-md font-medium whitespace-nowrap ${mode === 'unclaim' ? 'bg-white text-[#FF5F5A] shadow-sm' : 'text-[#718096]'}`}>Remove Territory</button>
+              <button onClick={() => setDrawing(!drawing)} className={`px-2 py-1.5 text-xs rounded-lg font-medium whitespace-nowrap ${drawing ? 'bg-gray-200 text-[#2D3748]' : 'bg-[#FF5F5A] text-white'}`}>{drawing ? 'Cancel' : 'Draw'}</button>
+            </div>
+          )}
+        </div>
+      </header>
+      {err && <div className="px-3 py-2 bg-red-50 text-sm text-red-800" role="alert">{err}</div>}
+      <div className="flex-1 relative">
+        <LeadMap leads={(params.get('nopins') ? [] : LEADS) as never} currentUser={REPS[0] as never} users={REPS as never} onLeadClick={() => {}} center={CENTER} zoom={16}
+          assignmentMode={drawing ? 'territory' : 'none'} onTerritoryDrawn={onDrawn} viewMode={viewMode} territories={territories}
+          onTerritoryDelete={actions.deleteTerritory} onTerritoryTransfer={actions.startTransfer}
+          pendingOutline={actions.flow?.kind === 'assign' ? actions.flow.boundary : null} />
+      </div>
+      <TerritoryActionLayer actions={actions} roster={roster} />
+    </div>
+  );
+}

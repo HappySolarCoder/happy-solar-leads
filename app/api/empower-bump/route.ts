@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { readStoredNotificationWebhook } from '@/app/utils/server/serverSettings';
 import { adminAuth, adminDb } from '@/app/utils/firebase-admin';
 import { getGhlDb } from '@/app/utils/ghl-firestore';
 import { handleEmpowerBump, isEmpowerBumpEnabled } from '@/app/utils/server/empowerBump';
@@ -43,8 +44,7 @@ function services() {
         overrideValue: process.env.DISCORD_EMPOWER_BUMP_WEBHOOK_URL,
         schedulingEnvValue: process.env.DISCORD_NOTIFICATION_WEBHOOK_URL,
         readStoredSchedulingWebhook: async () => {
-          const snap = await adminDb().collection('adminSettings').doc('global').get();
-          return snap.exists ? snap.get('notificationWebhook') : null;
+          return readStoredNotificationWebhook(adminDb());
         },
       }),
       post: createEmpowerBumpDiscordPoster((url, init) => fetch(url, init)),
