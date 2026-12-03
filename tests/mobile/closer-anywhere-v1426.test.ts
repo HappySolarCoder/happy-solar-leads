@@ -651,16 +651,16 @@ test("D1-12 a closer knock on another rep's redacted pin counts once", () => {
   assert.equal(countKnocks([lead], DEFAULT_DISPOSITIONS, { userId: "closer-1", ledger }), 1);
 });
 
-test("V1 and V2 release 14.42 build 188 matches and the diff stays off the server", () => {
+test("V1 and V2 release 14.43 build 189 matches and the diff stays off the server", () => {
   const release = JSON.parse(read("app/mobile/_lib/release.json"));
-  assert.equal(release.version, "14.42");
-  assert.equal(release.build, 188);
+  assert.equal(release.version, "14.43");
+  assert.equal(release.build, 189);
   const project = read("ios/App/App.xcodeproj/project.pbxproj");
-  assert.deepEqual([...project.matchAll(/MARKETING_VERSION = ([0-9.]+);/g)].map((match) => match[1]), ["14.42", "14.42"]);
-  assert.deepEqual([...project.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((match) => match[1]), ["188", "188"]);
+  assert.deepEqual([...project.matchAll(/MARKETING_VERSION = ([0-9.]+);/g)].map((match) => match[1]), ["14.43", "14.43"]);
+  assert.deepEqual([...project.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((match) => match[1]), ["189", "189"]);
   const gradle = read("android/app/build.gradle");
-  assert.match(gradle, /versionName "14\.42"/);
-  assert.match(gradle, /versionCode 188\b/);
+  assert.match(gradle, /versionName "14\.43"/);
+  assert.match(gradle, /versionCode 189\b/);
   const hash = createHash("sha256").update(read("app/utils/knockCount.ts")).digest("hex");
   assert.equal(hash, KNOCK_COUNT_SHA);
   const names = changedNames();

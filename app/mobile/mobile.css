@@ -2107,12 +2107,12 @@ button.rm-bloom-row { width:100%; border:0; background:transparent; color:inheri
 .raydar-mobile .rt-request.is-drawing-freehand .rt-nearby { visibility: hidden; }
 .raydar-mobile .rt-request.rt-credit-in-sheet .leaflet-control-attribution { display: none; }
 .rt-map-credit { margin: 8px 0 0; font-size: 10px; line-height: 1.4; color: #617382; }
-.rt-owner-label { background: #fffcf5ee; border: 0; box-shadow: none; color: #304B5E; font-size: 12px; font-weight: 700; padding: 2px 6px; pointer-events: none; }
+.rt-owner-label { background: #fffcf5ee; border: 0; box-shadow: none; color: #304B5E; font-size: 13px; font-weight: 700; padding: 2px 6px; pointer-events: none; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rt-owner-label.is-hidden { display: none; }
 .rt-owner-names { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0; }
 .rt-owner-label::before { display: none; }
 
-/* 14.42: the drawing hint sits below the top control row so Satellite + locate never cover it. */
+/* 14.43: the drawing hint sits below the top control row so Satellite + locate never cover it. */
 @media (max-width: 900px) {
   /* Zoom buttons end at x=58 / y=102, Satellite + locate at y=56, Move map (freehand) at y=64..108. */
   .raydar-mobile .rt-drawing .rt-map-hint { top:64px; left:68px; right:12px; bottom:auto; margin:0 auto; max-width:min(420px, calc(100% - 80px)); pointer-events:none; }

@@ -48,7 +48,7 @@ function brandPaint(token: string, fallback: string) {
   const value = theme ? getComputedStyle(theme).getPropertyValue(token).trim() : "";
   return value || fallback;
 }
-import { frameNearbyZoom, hideOutlineLabel, outlineColor, paddingCenterShift, shouldFitNearby } from "./requests/nearby";
+import { fitTopPadding, frameNearbyZoom, outlineColor, paddingCenterShift, placeOutlineLabels, shouldFitNearby } from "./requests/nearby";
 import type { TerritoryPoint } from "@/app/types/territory";
 import type {
   ManagedTerritory,
@@ -117,7 +117,7 @@ export default function TerritoryMap(props: Props) {
   const fittedNearby = useRef("");
   const nearbyNonce = useRef(0);
   const chromeRef = useRef(0);
-  const basemapLabels = useRef<{ polygon: L.Polygon; name: string }[]>([]);
+  const basemapLabels = useRef<{ id: string; polygon: L.Polygon; name: string }[]>([]);
   const refreshLabelsRef = useRef<() => void>(() => {});
   const lastPlace = useRef<Place | null>(null);
   const sheetWasOpen = useRef(props.sheetOpen !== false);
@@ -191,7 +191,10 @@ export default function TerritoryMap(props: Props) {
     container.addEventListener("pointermove", pointerMove, true);
     container.addEventListener("pointerup", pointerEnd, true);
     container.addEventListener("pointercancel", pointerEnd, true);
-    const observer = new ResizeObserver(() => m.invalidateSize());
+    const observer = new ResizeObserver(() => {
+      m.invalidateSize();
+      refreshLabelsRef.current();
+    });
     observer.observe(root.current);
     const noteUserMove = () => {
       if (ownMove.current) return;
@@ -361,7 +364,7 @@ export default function TerritoryMap(props: Props) {
   useEffect(() => {
     if (!overlays.current || !map.current) return;
     overlays.current.clearLayers();
-    const labels: { polygon: L.Polygon; name: string }[] = [];
+    const labels: { id: string; polygon: L.Polygon; name: string }[] = [];
     (props.basemap || []).forEach((t) => {
       if (t.polygon.length < 3 || !t.userName) return;
       const polygon = L.polygon(
@@ -370,7 +373,7 @@ export default function TerritoryMap(props: Props) {
       );
       polygon.bindTooltip(t.userName, { permanent: true, direction: "center", className: "rt-owner-label", opacity: 1, interactive: false });
       overlays.current!.addLayer(polygon);
-      labels.push({ polygon, name: t.userName });
+      labels.push({ id: t.id, polygon, name: t.userName });
     });
     basemapLabels.current = labels;
     props.territories.forEach((t) => {
@@ -565,30 +568,49 @@ export default function TerritoryMap(props: Props) {
     const host = container.parentElement;
     const base = container.getBoundingClientRect();
     host?.querySelectorAll(".rt-map-actions button, .rt-north, .rt-pan-draw, .rt-map-hint, .rt-nearby, .leaflet-control-zoom, .leaflet-control-attribution").forEach((node) => {
-      if (!(node instanceof HTMLElement)) return;
+      if (!(node instanceof HTMLElement) || node.classList.contains("is-hidden")) return;
       const rect = node.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
       obstacles.push({ left: rect.left - base.left, top: rect.top - base.top, right: rect.right - base.left, bottom: rect.bottom - base.top });
     });
-    for (const entry of basemapLabels.current) {
+    const chrome = Math.max(0, propsRef.current.chrome ?? 0);
+    const outlines = basemapLabels.current.flatMap((entry) => {
       const bounds = entry.polygon.getBounds();
-      if (!bounds.isValid()) continue;
+      if (!bounds.isValid()) return [];
       const nw = m.latLngToContainerPoint(bounds.getNorthWest());
       const se = m.latLngToContainerPoint(bounds.getSouthEast());
-      const hide = hideOutlineLabel({
-        box: { left: Math.min(nw.x, se.x), top: Math.min(nw.y, se.y), right: Math.max(nw.x, se.x), bottom: Math.max(nw.y, se.y) },
-        name: entry.name,
-        handles,
-        obstacles,
-      });
-      entry.polygon.getTooltip()?.getElement()?.classList.toggle("is-hidden", hide);
+      return [{ id: entry.id, name: entry.name, box: { left: Math.min(nw.x, se.x), top: Math.min(nw.y, se.y), right: Math.max(nw.x, se.x), bottom: Math.max(nw.y, se.y) } }];
+    });
+    const own = propsRef.current.nearby?.own ?? [];
+    const origin = own.length
+      ? own.reduce((sum, point) => {
+          const spot = m.latLngToContainerPoint([point.lat, point.lng]);
+          return { x: sum.x + spot.x, y: sum.y + spot.y };
+        }, { x: 0, y: 0 })
+      : undefined;
+    const placed = placeOutlineLabels({
+      outlines,
+      handles,
+      obstacles,
+      viewport: { left: 0, top: 0, right: container.clientWidth, bottom: Math.max(24, container.clientHeight - chrome) },
+      origin: origin && own.length ? { x: origin.x / own.length, y: origin.y / own.length } : undefined,
+    });
+    for (const label of placed) {
+      const entry = basemapLabels.current.find((item) => item.id === label.id);
+      const tooltip = entry?.polygon.getTooltip();
+      const element = tooltip?.getElement();
+      element?.classList.toggle("is-hidden", label.hidden);
+      if (!tooltip || !entry || !label.box) continue;
+      const anchor = m.latLngToContainerPoint(entry.polygon.getBounds().getCenter());
+      tooltip.options.offset = L.point((label.box.left + label.box.right) / 2 - anchor.x, (label.box.top + label.box.bottom) / 2 - anchor.y);
+      tooltip.update();
     }
   }
   refreshLabelsRef.current = refreshLabels;
   chromeRef.current = props.chrome ?? 0;
   useEffect(() => {
     refreshLabelsRef.current();
-  }, [props.chrome]);
+  }, [props.chrome, props.points]);
   async function locate() {
     setMessage("Finding your location…");
     try {
@@ -614,7 +636,10 @@ export default function TerritoryMap(props: Props) {
       userMoved: userMoved.current,
       alreadyFit: fittedNearby.current === nearby.token,
     })) return;
-    const paddingTopLeft: [number, number] = [24, 88];
+    const hint = root.current?.parentElement?.querySelector(".rt-map-hint");
+    const mapTop = root.current?.getBoundingClientRect().top ?? 0;
+    const hintBottom = hint instanceof HTMLElement && hint.getBoundingClientRect().height > 0 ? hint.getBoundingClientRect().bottom - mapTop : null;
+    const paddingTopLeft: [number, number] = [24, fitTopPadding(hintBottom)];
     const paddingBottomRight: [number, number] = [24, Math.max(0, chromeRef.current) + 12];
     const pad = L.point(paddingTopLeft).add(L.point(paddingBottomRight));
     const asBounds = (points: TerritoryPoint[]) => L.latLngBounds(points.map((point) => [point.lat, point.lng] as [number, number]));

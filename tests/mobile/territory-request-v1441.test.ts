@@ -10,8 +10,9 @@ import {
   attributionPlacement,
   bottomChromePx,
   frameNearbyZoom,
-  hideOutlineLabel,
+  fitTopPadding,
   nearbyFitPoints,
+  placeOutlineLabels,
   outlineColor,
   selectNearby,
   shouldFitNearby,
@@ -84,25 +85,60 @@ test("bottom chrome is the visible tool bar, and the fit does not zoom past city
   assert.equal(covered.inSheet, true);
 });
 
-test("a small outline label and one sitting on a handle are hidden, and gold clashes fall back to slate", () => {
-  assert.equal(hideOutlineLabel({
-    box: { left: 0, top: 0, right: 30, bottom: 80 },
-    name: "Sam Ortiz",
+test("small outline names sit outside the shape and hide only when every side collides", () => {
+  const view = { left: 0, top: 0, right: 400, bottom: 700 };
+  const small = { id: "sam", name: "Sam Ortiz", box: { left: 180, top: 200, right: 210, bottom: 250 } };
+  const outside = placeOutlineLabels({ outlines: [small], handles: [], viewport: view })[0];
+  assert.equal(outside.hidden, false);
+  assert.ok(outside.box);
+  assert.ok(outside.box.bottom <= small.box.top);
+  const blockedAbove = placeOutlineLabels({
+    outlines: [small],
+    handles: [{ x: 195, y: small.box.top - 14 }],
+    viewport: view,
+  })[0];
+  assert.equal(blockedAbove.hidden, false);
+  assert.ok(blockedAbove.box && blockedAbove.box.top >= small.box.bottom);
+  const obstacle = { left: 160, top: small.box.top - 30, right: 240, bottom: small.box.top };
+  const blockedObstacle = placeOutlineLabels({ outlines: [small], handles: [], obstacles: [obstacle], viewport: view })[0];
+  assert.equal(blockedObstacle.hidden, false);
+  assert.ok(blockedObstacle.box && blockedObstacle.box.top >= small.box.bottom);
+  const pair = placeOutlineLabels({
+    outlines: [
+      { id: "far", name: "Riley Chen", box: { left: 220, top: 80, right: 250, bottom: 120 } },
+      { id: "near", name: "Sam Ortiz", box: { left: 180, top: 80, right: 210, bottom: 120 } },
+    ],
     handles: [],
-  }), true);
-  assert.equal(hideOutlineLabel({
-    box: { left: 10, top: 10, right: 140, bottom: 120 },
-    name: "Sam Ortiz",
-    handles: [{ x: 75, y: 65 }],
-  }), true);
-  assert.equal(hideOutlineLabel({
-    box: { left: 200, top: 200, right: 360, bottom: 320 },
-    name: "Sam Ortiz",
-    handles: [{ x: 20, y: 20 }],
-  }), false);
+    viewport: view,
+    origin: { x: 190, y: 100 },
+  });
+  const sam = pair.find((item) => item.id === "near");
+  const riley = pair.find((item) => item.id === "far");
+  assert.ok(sam?.box && riley?.box);
+  assert.equal(sam.box.left < riley.box.right && sam.box.right > riley.box.left && sam.box.top < riley.box.bottom && sam.box.bottom > riley.box.top, false);
+  const wall = { left: 0, top: 0, right: 400, bottom: 700 };
+  const trapped = placeOutlineLabels({
+    outlines: [{ id: "sam", name: "Sam Ortiz", box: { left: 180, top: 200, right: 210, bottom: 240 } }],
+    handles: [],
+    obstacles: [wall],
+    viewport: view,
+  })[0];
+  assert.equal(trapped.hidden, true);
+  const high = { id: "sam", name: "Sam Ortiz", box: { left: 160, top: 4, right: 190, bottom: 36 } };
+  const clamped = placeOutlineLabels({ outlines: [high], handles: [], viewport: view })[0];
+  assert.equal(clamped.hidden, false);
+  assert.ok(clamped.box && clamped.box.top >= view.top && clamped.box.bottom <= view.bottom && clamped.box.left >= view.left && clamped.box.right <= view.right);
+  const large = placeOutlineLabels({
+    outlines: [{ id: "oak", name: "Oak Hill", box: { left: 40, top: 40, right: 200, bottom: 180 } }],
+    handles: [{ x: 120, y: 110 }],
+    viewport: view,
+  })[0];
+  assert.equal(large.hidden, true);
   assert.equal(outlineColor("#F0BC18"), SLATE);
   assert.equal(outlineColor("#E8C040"), SLATE);
   assert.equal(outlineColor("#476E88"), "#476E88");
+  assert.equal(fitTopPadding(98), 106);
+  assert.equal(fitTopPadding(null), 106);
 });
 
 test("request controls stay at least as tall as 185 and the attribution sits above the sheet", () => {

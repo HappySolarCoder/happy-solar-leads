@@ -148,28 +148,97 @@ function hits(a: PixelBox, b: PixelBox) {
   return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 }
 
+export const LABEL_MAX_WIDTH = 140;
+const LABEL_HEIGHT = 34;
+const LABEL_GAP = 4;
+const SMALL_SIDE = 48;
+
+export function outlineLabelSize(name: string): { width: number; height: number } {
+  return { width: Math.min(LABEL_MAX_WIDTH, Math.max(28, name.length * 7 + 12)), height: LABEL_HEIGHT };
+}
+
+/** Top padding for the nearby fit. Clears the hint pill by 8px. About 106 at 375. */
+export function fitTopPadding(hintBottomInMap: number | null): number {
+  if (hintBottomInMap == null || !Number.isFinite(hintBottomInMap) || hintBottomInMap <= 0) return 106;
+  return Math.max(88, Math.ceil(hintBottomInMap + 8));
+}
+
+function inside(box: PixelBox, view: PixelBox) {
+  return box.left >= view.left - 0.5 && box.top >= view.top - 0.5 && box.right <= view.right + 0.5 && box.bottom <= view.bottom + 0.5;
+}
+
+function shiftInside(box: PixelBox, view: PixelBox): PixelBox | null {
+  const width = box.right - box.left;
+  const height = box.bottom - box.top;
+  if (width > view.right - view.left + 0.5 || height > view.bottom - view.top + 0.5) return null;
+  let left = box.left;
+  let top = box.top;
+  if (left < view.left) left = view.left;
+  if (top < view.top) top = view.top;
+  if (left + width > view.right) left = view.right - width;
+  if (top + height > view.bottom) top = view.bottom - height;
+  const placed = { left, top, right: left + width, bottom: top + height };
+  return inside(placed, view) ? placed : null;
+}
+
+export type PlacedLabel = { id: string; hidden: boolean; box: PixelBox | null };
+
 /**
- * Hide a name when the outline is too small on screen, or the name would cover
- * a draft handle or another control. The label itself never receives taps.
+ * Names stay visible on small outlines by sitting just outside them.
+ * A label is hidden only when every side collides with a handle, a control, or a label already placed.
  */
-export function hideOutlineLabel(input: {
-  box: PixelBox;
-  name: string;
+export function placeOutlineLabels(input: {
+  outlines: { id: string; name: string; box: PixelBox }[];
   handles: { x: number; y: number }[];
   obstacles?: PixelBox[];
+  viewport: PixelBox;
+  origin?: { x: number; y: number };
   handleRadius?: number;
-  minSide?: number;
-}): boolean {
-  const width = input.box.right - input.box.left;
-  const height = input.box.bottom - input.box.top;
-  if (width < (input.minSide ?? 48) || height < (input.minSide ?? 48)) return true;
-  const cx = (input.box.left + input.box.right) / 2;
-  const cy = (input.box.top + input.box.bottom) / 2;
-  const half = (input.name.length * 7 + 12) / 2;
-  const label: PixelBox = { left: cx - half, right: cx + half, top: cy - 11, bottom: cy + 11 };
+}): PlacedLabel[] {
   const radius = input.handleRadius ?? 22;
-  for (const handle of input.handles) {
-    if (hits(label, { left: handle.x - radius, top: handle.y - radius, right: handle.x + radius, bottom: handle.y + radius })) return true;
+  const obstacles = input.obstacles ?? [];
+  const origin = input.origin ?? { x: (input.viewport.left + input.viewport.right) / 2, y: (input.viewport.top + input.viewport.bottom) / 2 };
+  const ordered = [...input.outlines].sort((a, b) => {
+    const acx = (a.box.left + a.box.right) / 2;
+    const acy = (a.box.top + a.box.bottom) / 2;
+    const bcx = (b.box.left + b.box.right) / 2;
+    const bcy = (b.box.top + b.box.bottom) / 2;
+    const distance = Math.hypot(acx - origin.x, acy - origin.y) - Math.hypot(bcx - origin.x, bcy - origin.y);
+    if (distance !== 0) return distance;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+  const taken: PixelBox[] = [];
+  const chosen = new Map<string, PlacedLabel>();
+  const blocks = (box: PixelBox) => {
+    for (const handle of input.handles) {
+      if (hits(box, { left: handle.x - radius, top: handle.y - radius, right: handle.x + radius, bottom: handle.y + radius })) return true;
+    }
+    return obstacles.some((obstacle) => hits(box, obstacle)) || taken.some((label) => hits(box, label));
+  };
+  for (const outline of ordered) {
+    const size = outlineLabelSize(outline.name);
+    const width = outline.box.right - outline.box.left;
+    const height = outline.box.bottom - outline.box.top;
+    const small = width < SMALL_SIDE || height < SMALL_SIDE;
+    const cx = (outline.box.left + outline.box.right) / 2;
+    const cy = (outline.box.top + outline.box.bottom) / 2;
+    const sides: PixelBox[] = small
+      ? [
+          { left: cx - size.width / 2, right: cx + size.width / 2, top: outline.box.top - LABEL_GAP - size.height, bottom: outline.box.top - LABEL_GAP },
+          { left: cx - size.width / 2, right: cx + size.width / 2, top: outline.box.bottom + LABEL_GAP, bottom: outline.box.bottom + LABEL_GAP + size.height },
+          { left: outline.box.right + LABEL_GAP, right: outline.box.right + LABEL_GAP + size.width, top: cy - size.height / 2, bottom: cy + size.height / 2 },
+          { left: outline.box.left - LABEL_GAP - size.width, right: outline.box.left - LABEL_GAP, top: cy - size.height / 2, bottom: cy + size.height / 2 },
+        ]
+      : [{ left: cx - size.width / 2, right: cx + size.width / 2, top: cy - size.height / 2, bottom: cy + size.height / 2 }];
+    let box: PixelBox | null = null;
+    for (const side of sides) {
+      const next = small ? shiftInside(side, input.viewport) : side;
+      if (!next || blocks(next)) continue;
+      box = next;
+      break;
+    }
+    if (box) taken.push(box);
+    chosen.set(outline.id, { id: outline.id, hidden: !box, box });
   }
-  return (input.obstacles || []).some((box) => hits(label, box));
+  return input.outlines.map((outline) => chosen.get(outline.id) ?? { id: outline.id, hidden: true, box: null });
 }
