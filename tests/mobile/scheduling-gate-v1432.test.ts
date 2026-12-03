@@ -200,3 +200,29 @@ test("the call prompt appears after a confirmed send and not after a failed one;
   assert.equal(ok.callLink()?.getAttribute("href"), "tel:+15550100123", "footer Call remains after Close");
   await ok.unmount();
 });
+
+test("a confirmed send with no number opens the prompt with the not-set note, Close, and no Call", async () => {
+  dom.window.localStorage.setItem("raydar_admin_settings", JSON.stringify({ schedulingManagerPhone: "   ", notificationType: "discord" }));
+  const env = await mount({ outcomes: [{ status: "sent" }] });
+  await env.send();
+  const dialog = env.box.querySelector('[role="dialog"]');
+  assert.ok(dialog, "prompt opens when the send is confirmed");
+  assert.equal(dialog!.querySelector('a[href^="tel:"]'), null);
+  assert.match(dialog!.textContent || "", /Scheduling Manager number not set, ask an admin\./);
+  assert.ok(env.btn(/^Close$/));
+  await env.unmount();
+  dom.window.localStorage.setItem("raydar_admin_settings", JSON.stringify({ schedulingManagerPhone: "(555) 010-0123", notificationType: "discord" }));
+});
+
+test("an ambiguous or failed send does not open the call prompt", async () => {
+  for (const outcome of [
+    { status: "ambiguous", message: "Not sure it arrived." },
+    { status: "blocked", message: "This account cannot send." },
+  ]) {
+    const env = await mount({ outcomes: [outcome] });
+    await env.send();
+    assert.equal(env.box.querySelector('[role="dialog"]'), null, outcome.status);
+    assert.equal(env.callLink(), null, outcome.status);
+    await env.unmount();
+  }
+});
