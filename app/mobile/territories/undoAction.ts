@@ -7,6 +7,7 @@ export const UNDO_FINISH_WAIT_MS = 60_000;
 export const UNDO_CHANGED_MESSAGE = "Something changed. Refresh and try again.";
 export const UNDO_UNSURE_MESSAGE = "Not sure it went through. Check the list.";
 export const STILL_FINISHING_MESSAGE = "Still finishing. Check the area in a moment.";
+export const UNDO_AFTER_FINISH_LABEL = "Undoing after it finishes…";
 
 /** Polling stopped without a result. Drop Undo so the toast cannot spin forever. */
 export function toastWhenPollEnds(settled: boolean): { finishing: boolean; canUndo: boolean; label: string | null } {

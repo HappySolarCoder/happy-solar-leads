@@ -57,6 +57,7 @@ import {
   unconfirmedAreaCopy,
   type AreaOp,
   createOfflineRetry,
+  FINISH_CHEAP_POLL_MS,
   FINISH_POLL_CAP_MS,
   FINISH_PROD_POLL_MS,
   isCheapVersionRead,
@@ -79,6 +80,7 @@ import {
   postUntilDone,
   toastLabel,
   toastWhenPollEnds,
+  UNDO_AFTER_FINISH_LABEL,
   UNDO_TOAST_MS,
   type UndoToastModel,
 } from './undoAction';
@@ -166,6 +168,9 @@ export default function TerritoryWorkspace({
   const [areaHolds, setAreaHolds] = useState<Record<string, { areaId: string; action: AreaOp; requestId: string }>>({});
   const [failedSave, setFailedSave] = useState(false);
   const [toast, setToast] = useState<UndoToastModel | null>(null);
+  const [outcomeToast, setOutcomeToast] = useState<string | null>(null);
+  const undoAfterFinish = useRef(false);
+  const [pollNonce, setPollNonce] = useState(0);
   const [recents, setRecents] = useState<string[]>([]);
   const [bottomInset, setBottomInset] = useState(0);
   const drawOp = useRef<HeldSave | null>(null),
@@ -454,12 +459,20 @@ export default function TerritoryWorkspace({
   async function inspect() {
     await assignTo(rep, nameTouched ? name : undefined);
   }
+  function showOutcomeToast(message: string) {
+    setNotice("");
+    setError("");
+    setToast(null);
+    setOutcomeToast(message);
+  }
   function publishToast(
     kind: UndoToastModel["kind"],
     context: { actorId: string; actedAt: string; previousOwnerId: string; repName: string; polygon: TerritoryPoint[]; targetId: string },
     saved: { id: string; name: string; changed: number; version: string; finishing: boolean; operationId: string },
     capabilities: TerritoryData["capabilities"],
   ) {
+    undoAfterFinish.current = false;
+    setOutcomeToast(null);
     setToast({
       kind,
       label: toastLabel(kind, saved.name, context.repName, saved.changed, !(saved.finishing && saved.changed === 0)),
@@ -512,7 +525,7 @@ export default function TerritoryWorkspace({
       setError("Saved successfully, but the list could not refresh. Tap Refresh to see the saved territory.");
     }
     if (input.action === "rename") {
-      setNotice(RENAMED_NOTICE);
+      showOutcomeToast(RENAMED_NOTICE);
       return;
     }
     if (input.context) {
@@ -694,9 +707,17 @@ export default function TerritoryWorkspace({
           const probe = versionProbe(probeBody, current.undo.id);
           if (probe.version) version = probe.version;
           if (current.kind === "transfer" && probe.assignmentDone === false) {
+            undoAfterFinish.current = true;
             setToast((item) => item && item.undoRequestId === undoRequestId
-              ? { ...item, undoing: false, finishing: true, expiresAt: Date.now() + remaining }
+              ? {
+                  ...item,
+                  undoing: false,
+                  finishing: true,
+                  label: UNDO_AFTER_FINISH_LABEL,
+                  expiresAt: Date.now() + remaining,
+                }
               : item);
+            setPollNonce((nonce) => nonce + 1);
             return;
           }
         } catch {
@@ -777,7 +798,8 @@ export default function TerritoryWorkspace({
       setDialog(null);
       setReassigning(false);
       setCollapsed(true);
-      setError(AREA_GONE_MESSAGE);
+      setMode("list");
+      showOutcomeToast(AREA_GONE_MESSAGE);
       return;
     }
     if (decision === "saved" || decision === "missing") {
@@ -938,29 +960,39 @@ export default function TerritoryWorkspace({
     return () => clearTimeout(timer);
   }, [toast]);
   useEffect(() => {
+    if (!outcomeToast) return;
+    const timer = setTimeout(() => setOutcomeToast(null), UNDO_TOAST_MS);
+    return () => clearTimeout(timer);
+  }, [outcomeToast]);
+  useEffect(() => {
     if (!toast?.finishing) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const started = Date.now();
     const id = toast.undo.id;
     const token = toast.undoRequestId;
+    const snapshot = toast;
     fullListPolls.current = 0;
     // Today's server has no cheap read, so the first gap is the slow interval.
     let lastWasCheap = false;
+    const stopWithoutResult = () => {
+      undoAfterFinish.current = false;
+      const end = toastWhenPollEnds(false);
+      setToast((current) => current && current.undoRequestId === token ? {
+        ...current,
+        finishing: end.finishing,
+        canUndo: false,
+        label: end.label || current.label,
+        error: "",
+        expiresAt: Date.now() + UNDO_TOAST_MS,
+      } : current);
+    };
     const tick = async () => {
       const elapsed = Date.now() - started;
       const plan = planFinishPoll({ elapsedMs: elapsed, fullListReads: fullListPolls.current, lastWasCheap });
       if (stopped) return;
       if (plan.action === "stop" || elapsed > FINISH_POLL_CAP_MS) {
-        const end = toastWhenPollEnds(false);
-        setToast((current) => current && current.undoRequestId === token ? {
-          ...current,
-          finishing: end.finishing,
-          canUndo: false,
-          label: end.label || current.label,
-          error: "",
-          expiresAt: Date.now() + UNDO_TOAST_MS,
-        } : current);
+        stopWithoutResult();
         return;
       }
       try {
@@ -969,6 +1001,16 @@ export default function TerritoryWorkspace({
         if (!lastWasCheap) fullListPolls.current += 1;
         const probe = versionProbe(body, id);
         if (probe.assignmentDone !== false) {
+          if (stopped) return;
+          if (undoAfterFinish.current) {
+            if (lock.current) {
+              timer = setTimeout(() => { void tick(); }, FINISH_CHEAP_POLL_MS);
+              return;
+            }
+            undoAfterFinish.current = false;
+            void performUndo({ ...snapshot, finishing: false, undoing: false });
+            return;
+          }
           const end = toastWhenPollEnds(true);
           setToast((current) => current && current.undoRequestId === token ? {
             ...current,
@@ -987,15 +1029,7 @@ export default function TerritoryWorkspace({
       });
       if (stopped) return;
       if (next.action === "stop") {
-        const end = toastWhenPollEnds(false);
-        setToast((current) => current && current.undoRequestId === token ? {
-          ...current,
-          finishing: end.finishing,
-          canUndo: false,
-          label: end.label || current.label,
-          error: "",
-          expiresAt: Date.now() + UNDO_TOAST_MS,
-        } : current);
+        stopWithoutResult();
         return;
       }
       timer = setTimeout(() => { void tick(); }, next.waitAfterMs);
@@ -1006,7 +1040,7 @@ export default function TerritoryWorkspace({
       stopped = true;
       if (timer) clearTimeout(timer);
     };
-  }, [toast?.finishing, toast?.undoRequestId, toast?.undo.id, request]);
+  }, [toast?.finishing, toast?.undoRequestId, toast?.undo.id, request, pollNonce]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "z") return;
@@ -1695,6 +1729,11 @@ export default function TerritoryWorkspace({
           </div>
         </MobileDialog>
       )}
+      {outcomeToast && !toast ? (
+        <div className="rt-undo" role="status" aria-live="polite">
+          <p>{outcomeToast}</p>
+        </div>
+      ) : null}
       {toast ? (
         <>
         {stillSavingBanner()}

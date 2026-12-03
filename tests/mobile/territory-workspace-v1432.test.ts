@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { createElement, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { AREA_GONE_MESSAGE } from "../../app/mobile/territories/assignFlow";
+import { AREA_GONE_MESSAGE, RENAMED_NOTICE } from "../../app/mobile/territories/assignFlow";
+import { UNDO_AFTER_FINISH_LABEL } from "../../app/mobile/territories/undoAction";
 import TerritoryWorkspace, { type TerritoryData, type TerritoryRequest } from "../../app/mobile/territories/TerritoryWorkspace";
 import type { ManagedTerritory, TerritoryMember } from "../../app/utils/territoryManager";
 
@@ -74,6 +75,7 @@ type Sent = Record<string, unknown>;
 function screen() {
   const areas = [area("maple", "Maple Street North", taylor), area("parkside", "Parkside West", jordan)];
   let hang = true;
+  let assignmentPending = false;
   let missing = new Set<string>();
   const sent: Sent[] = [];
   const request = ((body, options) => {
@@ -89,7 +91,7 @@ function screen() {
         archived: false,
         userId: found.userId,
         name: found.name,
-        assignment: { targetId: found.userId, done: true },
+        assignment: { targetId: found.userId, done: !assignmentPending },
       });
     }
     if (!body) {
@@ -145,6 +147,8 @@ function screen() {
       });
     },
     release() { hang = false; },
+    holdAssignment() { assignmentPending = true; },
+    settleAssignment() { assignmentPending = false; },
     lose(id: string) { missing.add(id); },
     async unmount() {
       await act(async () => { root.unmount(); });
@@ -161,6 +165,30 @@ function buttonNamed(text: string): HTMLButtonElement {
 async function click(text: string) {
   const found = buttonNamed(text);
   await act(async () => { found.click(); });
+}
+
+function assertVisibleOutcome(message: string) {
+  const region = document.querySelector(".rt-undo");
+  assert.ok(region instanceof HTMLElement, "toast region");
+  assert.equal(region.querySelector("button"), null, "no Undo button");
+  const text = [...region.querySelectorAll("p")].find((node) => (node.textContent || "").includes(message));
+  assert.ok(text, message);
+  assert.equal(text.closest(".rt-sheet"), null, "outside the sheet");
+  assert.equal(text.closest("[inert]"), null, "not inside an inert ancestor");
+  let node: Element | null = text;
+  while (node) {
+    assert.equal(node.classList.contains("is-collapsed"), false, "collapsed ancestor");
+    assert.notEqual(node.getAttribute("aria-hidden"), "true");
+    const style = getComputedStyle(node);
+    assert.notEqual(style.display, "none");
+    assert.notEqual(style.visibility, "hidden");
+    node = node.parentElement;
+  }
+  const sheet = document.querySelector(".rt-sheet");
+  assert.ok(sheet?.classList.contains("is-collapsed"), "sheet is collapsed");
+  const hidden = document.querySelector(".rt-sheet-content");
+  assert.equal(hidden?.hasAttribute("inert"), true);
+  assert.equal(hidden?.contains(text), false);
 }
 
 async function waitFor(label: string, ms = 12000) {
@@ -261,7 +289,50 @@ test("Check shows that a missing transfer area no longer exists", async () => {
   ui.lose("maple");
   await click("Check");
   await waitFor(AREA_GONE_MESSAGE);
-  assert.equal(document.querySelector(".rt-undo"), null);
+  assertVisibleOutcome(AREA_GONE_MESSAGE);
+  await ui.unmount();
+});
+
+test("a plain rename shows Territory renamed in the toast outside the collapsed sheet", async () => {
+  const ui = screen();
+  await ui.mount();
+  ui.release();
+  await click("Maple Street North");
+  await click("Rename");
+  const input = document.querySelector("input");
+  assert.ok(input instanceof HTMLInputElement);
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+    setter?.call(input, "Maple Grove");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await click("Save name");
+  await waitFor(RENAMED_NOTICE);
+  assertVisibleOutcome(RENAMED_NOTICE);
+  assert.equal(document.querySelector(".rt-sheet-content")?.textContent?.includes(RENAMED_NOTICE), false);
+  await ui.unmount();
+});
+
+test("one Undo tap while a transfer is still finishing sends the undo when it finishes", async () => {
+  const ui = screen();
+  await ui.mount();
+  ui.release();
+  await click("Maple Street North");
+  await click("Reassign");
+  await click("Jordan Lee");
+  await waitFor("Maple Street North moved to Jordan Lee");
+  ui.holdAssignment();
+  const before = ui.sent.length;
+  await click("Undo");
+  await waitFor(UNDO_AFTER_FINISH_LABEL);
+  assert.equal(ui.sent.slice(before).some((body) => body.action === "begin-assignment"), false);
+  assert.equal(buttonNamed("Finishing…").disabled, true);
+  ui.settleAssignment();
+  await waitFor("Moved back", 20000);
+  const undo = ui.sent.slice(before).filter((body) => body.action === "begin-assignment");
+  assert.equal(undo.length, 1);
+  assert.equal(undo[0].userId, "taylor");
   await ui.unmount();
 });
 
