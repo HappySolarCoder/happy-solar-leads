@@ -48,7 +48,7 @@ function brandPaint(token: string, fallback: string) {
   const value = theme ? getComputedStyle(theme).getPropertyValue(token).trim() : "";
   return value || fallback;
 }
-import { fitTopPadding, frameNearbyZoom, outlineColor, paddingCenterShift, placeOutlineLabels, shouldFitNearby } from "./requests/nearby";
+import { FIT_TOP_188, frameNearbyZoom, hintClearanceShift, labelObstacleRoot, labelOffset, outlineColor, paddingCenterShift, placeOutlineLabels, shouldFitNearby } from "./requests/nearby";
 import type { TerritoryPoint } from "@/app/types/territory";
 import type {
   ManagedTerritory,
@@ -565,21 +565,40 @@ export default function TerritoryMap(props: Props) {
       return { x: spot.x, y: spot.y };
     });
     const obstacles: { left: number; top: number; right: number; bottom: number }[] = [];
-    const host = container.parentElement;
+    const host = labelObstacleRoot(container);
+    const shell = container.closest(".rt-shell");
     const base = container.getBoundingClientRect();
-    host?.querySelectorAll(".rt-map-actions button, .rt-north, .rt-pan-draw, .rt-map-hint, .rt-nearby, .leaflet-control-zoom, .leaflet-control-attribution").forEach((node) => {
-      if (!(node instanceof HTMLElement) || node.classList.contains("is-hidden")) return;
-      const rect = node.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
-      obstacles.push({ left: rect.left - base.left, top: rect.top - base.top, right: rect.right - base.left, bottom: rect.bottom - base.top });
-    });
+    const seen = new Set<Element>();
+    const collect = (rootNode: Element | null, selector: string) => {
+      rootNode?.querySelectorAll(selector).forEach((node) => {
+        if (!(node instanceof HTMLElement) || node.classList.contains("is-hidden") || seen.has(node)) return;
+        const rect = node.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        seen.add(node);
+        obstacles.push({ left: rect.left - base.left, top: rect.top - base.top, right: rect.right - base.left, bottom: rect.bottom - base.top });
+      });
+    };
+    collect(host, ".rt-map-actions button, .rt-north, .rt-pan-draw, .rt-map-hint, .rt-nearby, .leaflet-control-zoom, .leaflet-control-attribution");
+    collect(shell, ".rt-map-drawing-tools button");
     const chrome = Math.max(0, propsRef.current.chrome ?? 0);
     const outlines = basemapLabels.current.flatMap((entry) => {
       const bounds = entry.polygon.getBounds();
       if (!bounds.isValid()) return [];
       const nw = m.latLngToContainerPoint(bounds.getNorthWest());
       const se = m.latLngToContainerPoint(bounds.getSouthEast());
-      return [{ id: entry.id, name: entry.name, box: { left: Math.min(nw.x, se.x), top: Math.min(nw.y, se.y), right: Math.max(nw.x, se.x), bottom: Math.max(nw.y, se.y) } }];
+      const element = entry.polygon.getTooltip()?.getElement();
+      const wasHidden = element?.classList.contains("is-hidden") ?? false;
+      if (wasHidden) element?.classList.remove("is-hidden");
+      const width = element?.offsetWidth || 0;
+      const height = element?.offsetHeight || 0;
+      if (wasHidden) element?.classList.add("is-hidden");
+      return [{
+        id: entry.id,
+        name: entry.name,
+        width,
+        height,
+        box: { left: Math.min(nw.x, se.x), top: Math.min(nw.y, se.y), right: Math.max(nw.x, se.x), bottom: Math.max(nw.y, se.y) },
+      }];
     });
     const own = propsRef.current.nearby?.own ?? [];
     const origin = own.length
@@ -599,11 +618,15 @@ export default function TerritoryMap(props: Props) {
       const entry = basemapLabels.current.find((item) => item.id === label.id);
       const tooltip = entry?.polygon.getTooltip();
       const element = tooltip?.getElement();
-      element?.classList.toggle("is-hidden", label.hidden);
-      if (!tooltip || !entry || !label.box) continue;
-      const anchor = m.latLngToContainerPoint(entry.polygon.getBounds().getCenter());
-      tooltip.options.offset = L.point((label.box.left + label.box.right) / 2 - anchor.x, (label.box.top + label.box.bottom) / 2 - anchor.y);
+      if (!tooltip || !entry || !label.box) {
+        element?.classList.toggle("is-hidden", true);
+        continue;
+      }
+      const anchor = m.latLngToContainerPoint(entry.polygon.getCenter());
+      const [ox, oy] = labelOffset(label.box, { x: anchor.x, y: anchor.y });
+      tooltip.options.offset = L.point(ox, oy);
       tooltip.update();
+      tooltip.getElement()?.classList.toggle("is-hidden", label.hidden);
     }
   }
   refreshLabelsRef.current = refreshLabels;
@@ -636,10 +659,7 @@ export default function TerritoryMap(props: Props) {
       userMoved: userMoved.current,
       alreadyFit: fittedNearby.current === nearby.token,
     })) return;
-    const hint = root.current?.parentElement?.querySelector(".rt-map-hint");
-    const mapTop = root.current?.getBoundingClientRect().top ?? 0;
-    const hintBottom = hint instanceof HTMLElement && hint.getBoundingClientRect().height > 0 ? hint.getBoundingClientRect().bottom - mapTop : null;
-    const paddingTopLeft: [number, number] = [24, fitTopPadding(hintBottom)];
+    const paddingTopLeft: [number, number] = [24, FIT_TOP_188];
     const paddingBottomRight: [number, number] = [24, Math.max(0, chromeRef.current) + 12];
     const pad = L.point(paddingTopLeft).add(L.point(paddingBottomRight));
     const asBounds = (points: TerritoryPoint[]) => L.latLngBounds(points.map((point) => [point.lat, point.lng] as [number, number]));
@@ -659,7 +679,19 @@ export default function TerritoryMap(props: Props) {
     const shift = paddingCenterShift(paddingTopLeft, paddingBottomRight);
     const sw = m.project(framed.getSouthWest(), choice.zoom);
     const ne = m.project(framed.getNorthEast(), choice.zoom);
-    const center = m.unproject(sw.add(ne).divideBy(2).add(L.point(shift)), choice.zoom);
+    let center = m.unproject(sw.add(ne).divideBy(2).add(L.point(shift)), choice.zoom);
+    const hint = root.current?.parentElement?.querySelector(".rt-map-hint");
+    const mapTop = root.current?.getBoundingClientRect().top ?? 0;
+    const hintBottom = hint instanceof HTMLElement && hint.getBoundingClientRect().height > 0 ? hint.getBoundingClientRect().bottom - mapTop : null;
+    if (hintBottom != null) {
+      const size = m.getSize();
+      const north = L.latLng(ownBounds.getNorth(), ownBounds.getCenter().lng);
+      const projectedNorth = m.project(north, choice.zoom);
+      const projectedCenter = m.project(center, choice.zoom);
+      const ownTop = size.y / 2 + (projectedNorth.y - projectedCenter.y);
+      const nudge = hintClearanceShift(ownTop, hintBottom);
+      if (nudge > 0) center = m.unproject(L.point(projectedCenter.x, projectedCenter.y - nudge), choice.zoom);
+    }
     nearbyNonce.current = nearby.nonce;
     fittedNearby.current = nearby.token;
     ownMove.current = true;

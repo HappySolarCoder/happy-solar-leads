@@ -10,7 +10,9 @@ import {
   attributionPlacement,
   bottomChromePx,
   frameNearbyZoom,
-  fitTopPadding,
+  hintClearanceShift,
+  labelObstacleRoot,
+  labelOffset,
   nearbyFitPoints,
   placeOutlineLabels,
   outlineColor,
@@ -137,8 +139,57 @@ test("small outline names sit outside the shape and hide only when every side co
   assert.equal(outlineColor("#F0BC18"), SLATE);
   assert.equal(outlineColor("#E8C040"), SLATE);
   assert.equal(outlineColor("#476E88"), "#476E88");
-  assert.equal(fitTopPadding(98), 106);
-  assert.equal(fitTopPadding(null), 106);
+  assert.equal(hintClearanceShift(90, 97), 15);
+  assert.equal(hintClearanceShift(120, 97), 0);
+  assert.equal(hintClearanceShift(90, null), 0);
+});
+
+test("measured label size, centroid anchor, centred clamp, and other outlines", () => {
+  const view = { left: 0, top: 0, right: 400, bottom: 600 };
+  const narrow = { id: "b", name: "Rep B", box: { left: 180, top: 200, right: 210, bottom: 232 }, width: 52, height: 34 };
+  const wideGuess = placeOutlineLabels({ outlines: [{ ...narrow, width: undefined, height: undefined }], handles: [], viewport: view })[0];
+  const measured = placeOutlineLabels({ outlines: [narrow], handles: [], viewport: view })[0];
+  assert.ok(wideGuess.box && measured.box);
+  assert.ok(measured.box.right - measured.box.left >= wideGuess.box.right - wideGuess.box.left);
+  const centroid = { x: 130, y: 90 };
+  const boundsCenter = { x: 100, y: 100 };
+  const planned = { left: 100, top: 70, right: 160, bottom: 104 };
+  assert.deepEqual(labelOffset(planned, centroid), [0, -3]);
+  assert.notDeepEqual(labelOffset(planned, boundsCenter), labelOffset(planned, centroid));
+  const clipped = placeOutlineLabels({
+    outlines: [{ id: "d", name: "Rep D", box: { left: 0, top: 80, right: 60, bottom: 200 }, width: 100, height: 34 }],
+    handles: [],
+    viewport: view,
+  })[0];
+  assert.equal(clipped.hidden, false);
+  assert.ok(clipped.box && clipped.box.left >= view.left && clipped.box.right <= view.right);
+  const blockedClamp = placeOutlineLabels({
+    outlines: [{ id: "n", name: "Rep N", box: { left: 0, top: 100, right: 50, bottom: 200 }, width: 80, height: 34 }],
+    handles: [],
+    obstacles: [{ left: 0, top: 120, right: 80, bottom: 180 }],
+    viewport: view,
+  })[0];
+  assert.equal(blockedClamp.hidden, true);
+  const covered = placeOutlineLabels({
+    outlines: [
+      { id: "riley", name: "Riley Chen", box: { left: 200, top: 80, right: 230, bottom: 112 } },
+      { id: "green", name: "Green", box: { left: 160, top: 40, right: 250, bottom: 78 } },
+    ],
+    handles: [],
+    viewport: view,
+    origin: { x: 215, y: 96 },
+  });
+  const riley = covered.find((item) => item.id === "riley");
+  const green = covered.find((item) => item.id === "green")!.box;
+  assert.ok(riley?.box && green);
+  assert.equal(riley.box.left < green.right && riley.box.right > green.left && riley.box.top < green.bottom && riley.box.bottom > green.top, false);
+  const local = new JSDOM('<div class="rt-map-section"><div class="rt-map-wrap"><div class="rt-map"></div></div><button class="rt-nearby">Show nearby</button></div>');
+  const host = local.window.document.querySelector(".rt-map-section")!;
+  const map = host.querySelector(".rt-map")!;
+  const root = labelObstacleRoot(map);
+  assert.equal(root, host);
+  assert.equal(root.querySelectorAll(".rt-nearby").length, 1);
+  assert.equal(map.parentElement?.querySelectorAll(".rt-nearby").length, 0);
 });
 
 test("request controls stay at least as tall as 185 and the attribution sits above the sheet", () => {

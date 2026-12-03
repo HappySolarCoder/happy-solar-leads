@@ -157,10 +157,14 @@ export function outlineLabelSize(name: string): { width: number; height: number 
   return { width: Math.min(LABEL_MAX_WIDTH, Math.max(28, name.length * 7 + 12)), height: LABEL_HEIGHT };
 }
 
-/** Top padding for the nearby fit. Clears the hint pill by 8px. About 106 at 375. */
-export function fitTopPadding(hintBottomInMap: number | null): number {
-  if (hintBottomInMap == null || !Number.isFinite(hintBottomInMap) || hintBottomInMap <= 0) return 106;
-  return Math.max(88, Math.ceil(hintBottomInMap + 8));
+/** Top padding from 188. Extra clearance is a same-zoom shift, not a larger pad. */
+export const FIT_TOP_188 = 88;
+
+/** Pixels to move the frame down so the own area clears the hint. Zero when it already does. */
+export function hintClearanceShift(ownTop: number, hintBottom: number | null): number {
+  if (hintBottom == null || !Number.isFinite(hintBottom) || hintBottom <= 0) return 0;
+  const limit = hintBottom + 8;
+  return ownTop < limit ? limit - ownTop : 0;
 }
 
 function inside(box: PixelBox, view: PixelBox) {
@@ -183,12 +187,22 @@ function shiftInside(box: PixelBox, view: PixelBox): PixelBox | null {
 
 export type PlacedLabel = { id: string; hidden: boolean; box: PixelBox | null };
 
+/** Offset from the polygon centroid (not the bounds centre) to the planned label centre. */
+export function labelOffset(box: PixelBox, anchor: { x: number; y: number }): [number, number] {
+  return [(box.left + box.right) / 2 - anchor.x, (box.top + box.bottom) / 2 - anchor.y];
+}
+
+/** The map section holds Show nearby; the map wrap does not. */
+export function labelObstacleRoot(container: Element): Element {
+  return container.closest(".rt-map-section") ?? container.parentElement ?? container;
+}
+
 /**
  * Names stay visible on small outlines by sitting just outside them.
  * A label is hidden only when every side collides with a handle, a control, or a label already placed.
  */
 export function placeOutlineLabels(input: {
-  outlines: { id: string; name: string; box: PixelBox }[];
+  outlines: { id: string; name: string; box: PixelBox; width?: number; height?: number }[];
   handles: { x: number; y: number }[];
   obstacles?: PixelBox[];
   viewport: PixelBox;
@@ -209,19 +223,24 @@ export function placeOutlineLabels(input: {
   });
   const taken: PixelBox[] = [];
   const chosen = new Map<string, PlacedLabel>();
-  const blocks = (box: PixelBox) => {
+  const blocks = (box: PixelBox, others: PixelBox[]) => {
     for (const handle of input.handles) {
       if (hits(box, { left: handle.x - radius, top: handle.y - radius, right: handle.x + radius, bottom: handle.y + radius })) return true;
     }
-    return obstacles.some((obstacle) => hits(box, obstacle)) || taken.some((label) => hits(box, label));
+    return obstacles.some((obstacle) => hits(box, obstacle)) || others.some((other) => hits(box, other)) || taken.some((label) => hits(box, label));
   };
   for (const outline of ordered) {
-    const size = outlineLabelSize(outline.name);
+    const guessed = outlineLabelSize(outline.name);
+    const size = {
+      width: Math.min(LABEL_MAX_WIDTH, outline.width && outline.width > 0 ? outline.width : guessed.width),
+      height: outline.height && outline.height > 0 ? outline.height : guessed.height,
+    };
     const width = outline.box.right - outline.box.left;
     const height = outline.box.bottom - outline.box.top;
     const small = width < SMALL_SIDE || height < SMALL_SIDE;
     const cx = (outline.box.left + outline.box.right) / 2;
     const cy = (outline.box.top + outline.box.bottom) / 2;
+    const others = input.outlines.filter((item) => item.id !== outline.id).map((item) => item.box);
     const sides: PixelBox[] = small
       ? [
           { left: cx - size.width / 2, right: cx + size.width / 2, top: outline.box.top - LABEL_GAP - size.height, bottom: outline.box.top - LABEL_GAP },
@@ -232,8 +251,8 @@ export function placeOutlineLabels(input: {
       : [{ left: cx - size.width / 2, right: cx + size.width / 2, top: cy - size.height / 2, bottom: cy + size.height / 2 }];
     let box: PixelBox | null = null;
     for (const side of sides) {
-      const next = small ? shiftInside(side, input.viewport) : side;
-      if (!next || blocks(next)) continue;
+      const next = shiftInside(side, input.viewport);
+      if (!next || blocks(next, others)) continue;
       box = next;
       break;
     }
