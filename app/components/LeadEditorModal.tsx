@@ -8,11 +8,12 @@ import { buildLeadEditorPatch } from '@/app/utils/leadEditorPatch';
 import { useSlowSaveAlert } from '@/app/utils/useSlowSaveAlert';
 import { updateLeadAsync, invalidateLeadsCache } from '@/app/utils/storage';
 import { getAdminSettingsAsync } from '@/app/utils/adminSettings';
+import { getCurrentAuthUser } from '@/app/utils/auth';
 import { postDiscordNotification, readNotificationError } from '@/app/utils/notificationsClient';
-import {
-  FALLBACK_SCHEDULING_MANAGER_PHONE,
-  schedulingManagerTelDigits,
-} from '@/app/utils/schedulingManagerTel';
+import { isDemoOrTestAccount, schedulingManagerCallState } from '@/app/utils/schedulingManagerTel';
+import SchedulingManagerCallPrompt, {
+  shouldOpenSchedulingCallPrompt,
+} from '@/app/components/SchedulingManagerCallPrompt';
 
 interface LeadEditorModalProps {
   lead: Lead;
@@ -36,20 +37,32 @@ export default function LeadEditorModal({ lead, onClose, onSave }: LeadEditorMod
   const slowSave = useSlowSaveAlert();
   const [isSending, setIsSending] = useState(false);
   const [infoSent, setInfoSent] = useState(false);
+  const [showCallPrompt, setShowCallPrompt] = useState(false);
   // Cached before the call tap. Reading this during the click must not await.
-  const [schedulingManagerPhone, setSchedulingManagerPhone] = useState(FALLBACK_SCHEDULING_MANAGER_PHONE);
+  // Empty until settings load — never fall back to a hard-coded number.
+  const [schedulingManagerPhone, setSchedulingManagerPhone] = useState('');
+  const [isDemoAccount, setIsDemoAccount] = useState(false);
+  const [callInfoReady, setCallInfoReady] = useState(false);
 
-  // Load the scheduling-manager phone when the modal mounts.
+  // Load the signed-in account flags and (for real accounts) the scheduling-manager phone.
+  // Demo/TEST accounts cannot read adminSettings under the live rules; they get a deliberate demo note.
   useEffect(() => {
     let cancelled = false;
 
-    async function loadSchedulingManagerPhone() {
-      const settings = await getAdminSettingsAsync();
-      const phone = settings?.schedulingManagerPhone?.trim();
-      if (!cancelled && phone) setSchedulingManagerPhone(phone);
+    async function loadCallInfo() {
+      const user = await getCurrentAuthUser();
+      if (cancelled) return;
+      const demo = isDemoOrTestAccount(user);
+      setIsDemoAccount(demo);
+      if (!demo) {
+        const settings = await getAdminSettingsAsync();
+        const phone = settings?.schedulingManagerPhone?.trim();
+        if (!cancelled && phone) setSchedulingManagerPhone(phone);
+      }
+      if (!cancelled) setCallInfoReady(true);
     }
 
-    loadSchedulingManagerPhone();
+    loadCallInfo();
 
     return () => {
       cancelled = true;
@@ -140,8 +153,10 @@ export default function LeadEditorModal({ lead, onClose, onSave }: LeadEditorMod
 
       const response = await postDiscordNotification(payload);
 
-      if (response.ok) {
+      const result = response.ok ? 'ok' : 'error';
+      if (shouldOpenSchedulingCallPrompt(result)) {
         setInfoSent(true);
+        setShowCallPrompt(true);
       } else {
         alert(await readNotificationError(response));
       }
@@ -153,7 +168,7 @@ export default function LeadEditorModal({ lead, onClose, onSave }: LeadEditorMod
     }
   };
 
-  const schedulingManagerTel = `tel:${schedulingManagerTelDigits(schedulingManagerPhone)}`;
+  const schedulingCall = schedulingManagerCallState({ ready: callInfoReady, isDemo: isDemoAccount, phone: schedulingManagerPhone });
 
   return (
     <>
@@ -369,25 +384,41 @@ export default function LeadEditorModal({ lead, onClose, onSave }: LeadEditorMod
                   <div className="text-sm text-green-600 mt-1">Scheduling manager has been notified</div>
                 </div>
 
-                {/* Step 2: Call link (only shows after send).
-                    Native tel: keeps the iOS user gesture; do not await before navigation. */}
-                <a
-                  href={schedulingManagerTel}
-                  onClick={() => {
-                    setTimeout(() => {
-                      onClose();
-                    }, 500);
-                  }}
-                  className="w-full px-4 py-3 bg-[#48BB78] hover:bg-[#38A169] text-white rounded-lg font-semibold no-underline transition-colors flex items-center justify-center gap-2"
-                >
-                  <Phone className="w-5 h-5" />
-                  Call Scheduling Manager
-                </a>
+                {/* Step 2: Call link remains after the popup is closed, with no fallback number. */}
+                {schedulingCall.kind === 'demo' && (
+                  <p className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-900 text-center" role="status" data-testid="scheduling-demo-note">
+                    {schedulingCall.message}
+                  </p>
+                )}
+                {schedulingCall.kind === 'call' && (
+                  <a
+                    href={schedulingCall.href}
+                    onClick={() => {
+                      setTimeout(() => {
+                        onClose();
+                      }, 500);
+                    }}
+                    className="w-full px-4 py-3 bg-[#48BB78] hover:bg-[#38A169] text-white rounded-lg font-semibold no-underline transition-colors flex items-center justify-center gap-2"
+                  >
+                    <Phone className="w-5 h-5" />
+                    Call Scheduling Manager
+                  </a>
+                )}
+                {schedulingCall.kind === 'unset' && (
+                  <p className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-900 text-center" role="status">
+                    {schedulingCall.message}
+                  </p>
+                )}
               </>
             )}
           </div>
         </div>
       </div>
+      <SchedulingManagerCallPrompt
+        open={showCallPrompt}
+        call={schedulingCall}
+        onClose={() => setShowCallPrompt(false)}
+      />
     </>
   );
 }
