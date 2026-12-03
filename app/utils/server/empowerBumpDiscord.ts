@@ -66,9 +66,42 @@ export function maskWebhookUrl(value: string): string {
   }
 }
 
-function clean(value: unknown, max: number, fallback: string): string {
+const ZWSP = '\u200b';
+// Discord markdown and link syntax. Each one is backslash-escaped.
+const MARKDOWN_ESCAPES = new Set(['[', ']', '(', ')', '*', '_', '~', '`', '>', '|', '\\']);
+
+/**
+ * One typed character, made inert in a Discord embed: markdown is backslash-escaped, and
+ * `<` (channel, user, role, emoji, timestamp, slash-command tokens) gets a zero-width space.
+ */
+function inertChar(char: string): string {
+  if (char === '<') return `<${ZWSP}`;
+  return MARKDOWN_ESCAPES.has(char) ? `\\${char}` : char;
+}
+
+/**
+ * Escapes every user-entered value that goes into the post. Breaks @everyone/@here,
+ * <#channel>, <@user> and bare URLs (a zero-width space after the scheme colon), so a typed
+ * value like [x](https://evil.example)@a.co cannot render as a link or ping anyone.
+ * The result is at most `max` characters and never ends in half of an escape.
+ */
+export function escapeDiscordText(text: string, max: number): string {
+  const defanged = neutralizeMentions(text).replace(/:\/\//g, `:${ZWSP}//`);
+  let out = '';
+  for (const char of defanged) {
+    const piece = inertChar(char);
+    if (out.length + piece.length > max) break;
+    out += piece;
+  }
+  return out;
+}
+
+function clean(value: unknown, max: number, fallback: string, options: { markdown?: boolean } = {}): string {
   const text = typeof value === 'string' ? value.replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim() : '';
-  const safe = neutralizeMentions(text).replace(/<@/g, '<\u200b@').slice(0, max);
+  // Footer text does not render markdown, so ids there are only mention-neutralized.
+  const safe = options.markdown === false
+    ? neutralizeMentions(text).replace(/<(?=[@#])/g, `<${ZWSP}`).slice(0, max)
+    : escapeDiscordText(text, max);
   return safe || fallback;
 }
 
@@ -122,7 +155,7 @@ export function buildEmpowerBumpDiscordBody(
         { name: 'Phone', value: clean(details.phone, 40, 'Not provided'), inline: true },
         { name: 'Email', value: clean(details.email, 120, 'Not provided'), inline: true },
       ],
-      footer: { text: `Opportunity ID: ${clean(event.opportunityId, 64, '')}` },
+      footer: { text: `Opportunity ID: ${clean(event.opportunityId, 64, '', { markdown: false })}` },
       timestamp: new Date(nowMs).toISOString(),
     }],
     allowed_mentions: { parse: [] },

@@ -14,4 +14,6 @@ export interface Territory {
   leadIds: string[]; // Leads within this territory
   createdAt: Date;
   createdBy: string; // User ID who created the territory
+  name?: string;
+  version?: string; // Server revision, needed to archive or transfer through /api/territory-management
 }

@@ -473,13 +473,20 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/territories/$(territoryId)).data.userId == uid();
     }
 
+    // unchangedOrMissing() reads a deleted field as unchanged, so a full setDoc without claimedBy, assignedTo or
+    // territoryId used to wipe another rep's claim or orphan the lead. For an owner edit these fields must keep the
+    // same presence and value; a rep may still drop their own claim. (No diff(): it costs far more of the 1000 budget.)
+    function sameField(f) {
+      return (f in request.resource.data) ? (f in resource.data && request.resource.data[f] == resource.data[f]) : !(f in resource.data);
+    }
+
     // Approved owners, including the demo, may edit a lead they already own
     // without changing claim, assignment, or territory.
     function ownerLeadUpdate() {
       return (leadIsClaimedByMe() || leadIsAssignedToMe() || leadIsManualByMe())
-        && unchangedOrMissing("claimedBy")
-        && unchangedOrMissing("assignedTo")
-        && unchangedOrMissing("territoryId")
+        && (sameField("claimedBy") || (!('claimedBy' in request.resource.data) && resource.data.claimedBy == uid()))
+        && sameField("assignedTo")
+        && sameField("territoryId")
         && approvedActive()
         && ownerGpsOk();
     }
@@ -643,6 +650,47 @@ service cloud.firestore {
     match /territories/{territoryId} {
       allow read: if isAdmin() || (approvedActive() && resource.data.userId == uid());
       allow create, update, delete: if isAdmin();
+    }
+
+    // ====================== TERRITORY REQUESTS ======================
+    // Any approved, active, non-test user may ask for an area. The request is created
+    // pending, with their own uid, the server clock, a vertex cap and a size check on the
+    // corners the rules can reach (rules have no loops; the server rechecks every corner).
+    // Nobody changes or deletes a request from a client: only the admin API decides.
+    // A requester reads their own (query by requesterUid, ordered by createdAt); admins read all.
+    match /territoryRequests/{requestId} {
+      function reqPoint(p) {
+        return p is map
+          && p.keys().hasOnly(['lat', 'lng'])
+          && p.lat is number && p.lng is number
+          && p.lat >= -85 && p.lat <= 85
+          && p.lng >= -180 && p.lng <= 180;
+      }
+      function reqNear(p, q) {
+        return math.abs(p.lat - q.lat) <= 0.35 && math.abs(p.lng - q.lng) <= 0.35;
+      }
+      function reqPolygon(poly) {
+        return poly is list
+          && poly.size() >= 3 && poly.size() <= 80
+          && reqPoint(poly[0]) && reqPoint(poly[1]) && reqPoint(poly[2]) && reqPoint(poly[poly.size() - 1])
+          && reqNear(poly[0], poly[1]) && reqNear(poly[0], poly[2]) && reqNear(poly[0], poly[poly.size() - 1]);
+      }
+      function reqValid(d) {
+        return d.keys().hasAll(['requesterUid', 'requesterName', 'name', 'polygon', 'status', 'createdAt'])
+          && d.keys().hasOnly(['requesterUid', 'requesterName', 'name', 'note', 'polygon', 'status', 'createdAt'])
+          && d.requesterUid == uid()
+          && d.status == 'pending'
+          && d.createdAt == request.time
+          && d.requesterName is string && d.requesterName.size() >= 1 && d.requesterName.size() <= 80
+          && d.name is string && d.name.size() >= 1 && d.name.size() <= 60
+          && (!('note' in d) || (d.note is string && d.note.size() <= 200))
+          && reqPolygon(d.polygon);
+      }
+      allow read: if isAdmin() || (approvedActive() && resource.data.requesterUid == uid());
+      allow create: if approvedActive() && notTest()
+        && requestId.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+        && reqValid(request.resource.data);
+      allow update, delete: if false;
     }
 
     // ====================== EASTER EGGS ======================

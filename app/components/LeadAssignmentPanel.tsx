@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { withManualAssignment } from '@/app/utils/leadOwnership';
 import { Users, MapPin, Hand, Pencil, X, Check } from 'lucide-react';
 import { Lead, User, canAssignLeads } from '@/app/types';
 import { getUsersAsync, saveLeadAsync } from '@/app/utils/storage';
@@ -71,7 +72,7 @@ export default function LeadAssignmentPanel({
       for (const leadId of selectedLeadIds) {
         const lead = leads.find(l => l.id === leadId);
         if (lead && lead.status === 'unclaimed') {
-          const updated = {
+          const updated = withManualAssignment({
             ...lead,
             assignedTo: selectedUserId,
             assignedAt: new Date(),
@@ -79,7 +80,7 @@ export default function LeadAssignmentPanel({
             claimedBy: selectedUserId,
             claimedAt: new Date(),
             status: 'claimed' as const,
-          };
+          });
           await saveLeadAsync(updated);
         }
       }

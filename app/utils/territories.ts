@@ -1,23 +1,8 @@
-import { collection, addDoc, getDocs, query, orderBy, deleteDoc, doc } from 'firebase/firestore';
+import { collection, getDocs, query, orderBy, deleteDoc, doc } from 'firebase/firestore';
 import { db } from './firebase';
-import { Territory, TerritoryPoint } from '@/app/types/territory';
+import { Territory } from '@/app/types/territory';
 
-export async function saveTerritory(territory: Omit<Territory, 'id'>): Promise<string> {
-  if (!db) throw new Error('Firestore not initialized');
-  
-  const territoriesRef = collection(db, 'territories');
-  
-  // Convert polygon to Firestore-compatible format (already objects)
-  const firestoreData = {
-    ...territory,
-    polygon: territory.polygon.map(p => ({ lat: p.lat, lng: p.lng })),
-    createdAt: territory.createdAt.toISOString(),
-  };
-  
-  const docRef = await addDoc(territoriesRef, firestoreData);
-  
-  return docRef.id;
-}
+// Creating territories from the browser was removed (A-10): use createTerritoryViaApi in territoryApi.ts.
 
 export async function getTerritoriesAsync(): Promise<Territory[]> {
   if (!db) return [];

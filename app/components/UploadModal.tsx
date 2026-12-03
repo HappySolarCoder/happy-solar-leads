@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
+import { withTerritoryAssignment } from '@/app/utils/leadOwnership';
 import { Upload, File, X, MapPin, CheckCircle, AlertCircle, Tag } from 'lucide-react';
 import { CSVRow, Lead, LeadTag, LEAD_TAG_LABELS, LEAD_TAG_COLORS, LEAD_TAG_DESCRIPTIONS } from '@/app/types';
 import { parseCSV, validateCSV } from '@/app/utils/csv';
@@ -404,12 +405,12 @@ export default function UploadModal({ isOpen, onClose, onComplete }: UploadModal
             
             // Save the auto-assigned leads
             for (const { lead, territory } of assignments) {
-              const updatedLead: Lead = {
+              const updatedLead: Lead = withTerritoryAssignment({
                 ...lead,
                 assignedTo: territory.userId,
                 assignedAt: new Date(),
                 status: 'assigned',
-              };
+              }, territory);
               await saveLeadAsync(updatedLead);
             }
             

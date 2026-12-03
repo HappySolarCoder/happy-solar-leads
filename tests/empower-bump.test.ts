@@ -23,7 +23,9 @@ import {
 import { EMPOWER_INCOME_LIMITS } from '../app/utils/server/empowerIncomeLimits.ts';
 import { createGhlClient, type FetchLike } from '../app/utils/server/empowerBumpGhl.ts';
 import {
+  buildEmpowerBumpDiscordBody,
   createEmpowerBumpDiscordPoster,
+  escapeDiscordText,
   maskWebhookUrl,
   resolveEmpowerBumpWebhook,
   type DiscordFetch,
@@ -1170,7 +1172,7 @@ describe('ship: Discord destination is the scheduling-manager webhook', () => {
     assert.equal(values.Town, 'Buffalo');
     assert.equal(values.Rep, 'Riley Rep');
     assert.equal(values['Household size'], '3');
-    assert.equal(values['Household income selection'], expectedIncome);
+    assert.equal(values['Household income selection'], expectedIncome.replace(/[()]/g, (c) => `\\${c}`));
     assert.equal(expectedIncome, 'Tier 1 (assistance program)');
     assert.equal(values['Household income selection'].includes('$'), false);
     const event = eventDoc(t);
@@ -1179,14 +1181,15 @@ describe('ship: Discord destination is the scheduling-manager webhook', () => {
     assert.equal(JSON.stringify(event).includes('assistance program'), false);
     assert.equal(values['Government assistance'], 'Yes');
     assert.equal(values.Address, '123 Main St, Buffalo NY 14201');
-    assert.equal(values.Phone, PHONE);
-    assert.equal(values.Email, EMAIL);
+    // Markdown characters are backslash-escaped. Discord shows them as typed.
+    assert.equal(values.Phone, '\\(555\\) 010-0123');
+    assert.equal(values.Email, 'jane.neighbor@example.com');
     assert.equal(values.Customer.includes('@everyone') || values.Customer.includes('<@'), false);
     assert.match(posted.embeds[0].footer.text, /^Opportunity ID: opp-/);
     const text = JSON.stringify(posted);
     assert.equal(text.includes('Opportunity Created'), false);
     assert.equal(text.includes('95000') || text.includes('95,000'), false, 'no raw annual income');
-    assert.equal(text.includes(PHONE), true);
+    assert.equal(text.includes('(555\\\\) 010-0123') || text.includes('\\\\(555\\\\) 010-0123'), true);
     assert.equal(text.includes(EMAIL), true);
     assert.equal(text.includes('123 Main St'), true);
   });
@@ -1199,7 +1202,7 @@ describe('ship: Discord destination is the scheduling-manager webhook', () => {
     const values = Object.fromEntries(posted.embeds[0].fields.map((f) => [f.name, f.value]));
     assert.equal(values.Address, 'Not provided');
     assert.equal(values.Email, 'Not provided');
-    assert.equal(values.Phone, PHONE);
+    assert.equal(values.Phone, '\\(555\\) 010-0123');
     assert.equal(values.Town, 'Buffalo');
   });
 
@@ -1270,5 +1273,129 @@ describe('ship: GHL option strings match the live fields exactly', () => {
     const none = harness({ optionalFields: { assistanceFieldId: 'yU1QwUWE8XkBX1mNuSr5' } });
     await none.run(body());
     assert.deepEqual(fieldValue(none.ghl.contactWrite(), 'yU1QwUWE8XkBX1mNuSr5'), [], 'None clears the multi-select');
+  });
+});
+
+// ================================================================ Discord text hardening
+
+describe('Discord text: markdown, mentions and links in typed fields are inert', () => {
+  const event = {
+    draftId: 'draft-0001-abcdef', uid: 'u', leadId: 'l', opportunityId: 'opp_12_ab', contactId: 'c',
+    outcome: 'created', opportunityCreated: true, name: 'Jane Neighbor', town: 'Buffalo', repName: 'Riley Rep',
+    householdSize: 3, estimatedTierLabel: 'Tier 3 (est.)', assistanceYes: false, actedAt: '2026-11-23T19:06:00.000-07:00',
+  } as const;
+  const valuesOf = (details: Record<string, string>, over: Record<string, unknown> = {}) => {
+    const built = buildEmpowerBumpDiscordBody({ ...event, ...over } as never, 1_700_000_000_000, details);
+    return { built, values: Object.fromEntries(built.embeds[0].fields.map((f) => [f.name, f.value])) };
+  };
+  // After escaping, no unescaped [..](..) pair, no raw mention token, no clickable scheme remain.
+  const inert = (value: string) => {
+    assert.equal(/(^|[^\\])\[[^\]]*\]\(/.test(value), false, `link syntax in ${value}`);
+    assert.equal(/<[@#]/.test(value), false, `raw mention in ${value}`);
+    assert.equal(/@(everyone|here)/i.test(value), false, `ping in ${value}`);
+    assert.equal(/https?:\/\//i.test(value), false, `bare URL in ${value}`);
+    for (const ch of ['*', '_', '~', '`', '|']) {
+      assert.equal(new RegExp(`(^|[^\\\\])\\${ch}`).test(value), false, `unescaped ${ch} in ${value}`);
+    }
+  };
+
+  it('an email shaped like a markdown link does not render as a link', () => {
+    const { built, values } = valuesOf({ email: '[x](https://evil.example)@a.co' });
+    assert.equal(values.Email, '\\[x\\]\\(https:\u200b//evil.example\\)@a.co');
+    inert(values.Email);
+    assert.deepEqual(built.allowed_mentions, { parse: [] });
+  });
+
+  it('address, phone and email: mentions, channel tags, markdown and bare URLs are neutralized', () => {
+    const nasty = '@everyone @here <@123> <@&9> <@!4> <#55> **b** _i_ ~~s~~ `c` ||spoiler|| > q [l](http://x.example) \\ https://evil.example';
+    const { values } = valuesOf({ address: nasty, city: nasty, state: 'NY', zip: '14201', phone: nasty, email: nasty });
+    for (const key of ['Address', 'Phone', 'Email']) {
+      inert(values[key]);
+      assert.equal(values[key].length > 0, true);
+    }
+  });
+
+  it('customer name, town and rep name are escaped the same way', () => {
+    const { values } = valuesOf({}, { name: '[a](https://e.example) @everyone', town: '*Town*', repName: '<@1> _Rep_' });
+    for (const key of ['Customer', 'Town', 'Rep']) inert(values[key]);
+  });
+
+  it('income selection is escaped; the footer id stays readable but cannot ping', () => {
+    const built = buildEmpowerBumpDiscordBody({ ...event, opportunityId: 'opp_12 @everyone <@1>' } as never, 1_700_000_000_000, { incomeSelection: '[x](https://e.example) *Tier*' });
+    inert(Object.fromEntries(built.embeds[0].fields.map((f) => [f.name, f.value]))['Household income selection']);
+    const footer = built.embeds[0].footer.text;
+    assert.equal(footer.startsWith('Opportunity ID: opp_12 '), true);
+    assert.equal(/@everyone|<@/.test(footer), false);
+  });
+
+  it('plain values are unchanged apart from escaped punctuation', () => {
+    assert.equal(escapeDiscordText('123 Main St, Buffalo NY 14201', 200), '123 Main St, Buffalo NY 14201');
+    assert.equal(escapeDiscordText('jane.neighbor@example.com', 200), 'jane.neighbor@example.com');
+  });
+
+  it('an escape is never cut in half at a field cap', () => {
+    const out = escapeDiscordText('_'.repeat(50), 9);
+    assert.equal(out, '\\_'.repeat(4));
+    assert.equal(out.length <= 9, true);
+    assert.equal(/\\$/.test(escapeDiscordText('a*', 2)), false);
+  });
+
+  it('500+ character inputs: every field is capped and the embed stays under 6000 characters', () => {
+    const long = '*[_`|>~\\<@#'.repeat(60); // 600+ characters, all of them special
+    const { built, values } = valuesOf({ address: long, city: long, state: long, zip: long, phone: long, email: long, incomeSelection: long },
+      { name: long, town: long, repName: long, opportunityId: long });
+    const caps: Record<string, number> = { Customer: 120, Town: 80, Rep: 80, 'Household income selection': 160, Address: 200, Phone: 40, Email: 120 };
+    for (const [name, cap] of Object.entries(caps)) {
+      assert.equal(values[name].length <= cap, true, `${name} is ${values[name].length}, cap ${cap}`);
+      assert.equal(values[name].length <= 1024, true);
+      assert.equal(/(^|[^\\])(\\\\)*\\$/.test(values[name]), false, `${name} ends in half an escape`);
+    }
+    const embed = built.embeds[0];
+    const total = embed.title.length + embed.footer.text.length
+      + embed.fields.reduce((n, f) => n + f.name.length + f.value.length, 0);
+    assert.equal(total < 6000, true, `embed total ${total}`);
+    assert.equal(built.content.length <= 2000, true);
+    assert.equal(embed.footer.text.length <= 2048, true);
+    assert.equal(embed.fields.length <= 25, true);
+  });
+
+  it('through the route: a 500+ character name or phone is a 400 and nothing is posted or stored', async () => {
+    for (const over of [{ name: 'N'.repeat(501) }, { phone: '5'.repeat(501) }, { address: 'A'.repeat(501) }, { email: `${'e'.repeat(500)}@a.co` }]) {
+      const t = harness({ storedSchedulingWebhook: SCHEDULING_STORED_HOOK });
+      const result = await t.run(body(over));
+      assert.equal(result.status, 400, JSON.stringify(Object.keys(over)));
+      assert.equal(t.discordPosts.length, 0);
+      assert.equal(t.raydarDb.docs.size, 0);
+      assert.equal(t.ghl.writes().length, 0);
+    }
+  });
+
+  it('a posted hostile address, phone and email arrive escaped through the real route handler', async () => {
+    const t = harness({ storedSchedulingWebhook: SCHEDULING_STORED_HOOK });
+    const result = await t.run(body({ address: '@everyone [x](https://evil.example)', email: '[x](https://evil.example)@a.co', phone: '(555) 010-0123 <@123>' }));
+    assert.equal(result.status, 200);
+    const posted = t.discordPosts[0].body as { allowed_mentions: unknown; embeds: Array<{ fields: Array<{ name: string; value: string }> }> };
+    assert.deepEqual(posted.allowed_mentions, { parse: [] });
+    const values = Object.fromEntries(posted.embeds[0].fields.map((f) => [f.name, f.value]));
+    for (const key of ['Address', 'Phone', 'Email']) inert(values[key]);
+  });
+
+  it('the 200 response, receipt and event doc carry no address, phone, email or income text', async () => {
+    const t = harness({ storedSchedulingWebhook: SCHEDULING_STORED_HOOK });
+    const result = await t.run(body({
+      address: '987 Secret Lane', phone: '(555) 010-0987', email: 'private.person@example.org', annualHouseholdIncome: 71234,
+    }));
+    assert.equal(result.status, 200);
+    const surfaces = [
+      JSON.stringify(result),
+      JSON.stringify([...t.raydarDb.docs.entries()].filter(([k]) => k.startsWith(`${EMPOWER_BUMP_RECEIPTS}/`))),
+      JSON.stringify([...t.ghlDb.docs.entries()].filter(([k]) => k.startsWith(`${EMPOWER_BUMP_EVENTS}/`))),
+    ];
+    assert.equal(surfaces[1].length > 10 && surfaces[2].length > 10, true, 'receipt and event were written');
+    for (const surface of surfaces) {
+      for (const needle of ['987 Secret', 'Secret Lane', '0987', '5550100987', 'private.person', 'example.org', '71234', '71,234']) {
+        assert.equal(surface.includes(needle), false, needle);
+      }
+    }
   });
 });

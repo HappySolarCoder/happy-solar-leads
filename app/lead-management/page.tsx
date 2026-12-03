@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { withManualAssignment } from '@/app/utils/leadOwnership';
 import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { ArrowLeft, Trash2, Users, MapPin, Pencil } from 'lucide-react';
@@ -10,9 +11,9 @@ import { getCurrentAuthUser } from '@/app/utils/auth';
 import { Lead, User, canSeeAllLeads } from '@/app/types';
 import { ensureUserColors } from '@/app/utils/userColors';
 import { buildAssignableUsersFromPageData, loadUsersWithRosterRetry } from '@/app/utils/assignableUsersFallback';
-import { getTerritoriesAsync, saveTerritory, deleteTerritoryAsync } from '@/app/utils/territories';
+import { auth } from '@/app/utils/firebase';
+import { archiveTerritoryViaApi, boundaryForSave, createTerritoryViaApi, loadManagedTerritories, TerritoryApiError, type TerritoryApiDeps } from '@/app/utils/territoryApi';
 import { Territory } from '@/app/types/territory';
-import { autoAssignLeadsByTerritories } from '@/app/utils/territoryAssignment';
 import {
   DEFAULT_LEAD_MANAGEMENT_CENTER,
   DEFAULT_LEAD_MANAGEMENT_ZOOM,
@@ -39,6 +40,9 @@ const LeadMap = dynamic(() => import('@/app/components/LeadMap'), {
   ),
 });
 
+const territoryApi: TerritoryApiDeps = { token: async () => auth?.currentUser?.getIdToken() };
+const territoryErrorText = (e: unknown, fallback: string) => (e instanceof TerritoryApiError || e instanceof Error ? e.message : fallback);
+
 export default function LeadManagementPage() {
   const router = useRouter();
   const [leads, setLeads] = useState<Lead[]>([]);
@@ -54,6 +58,9 @@ export default function LeadManagementPage() {
   const [drawingMode, setDrawingMode] = useState(false);
   const [viewMode, setViewMode] = useState<'map' | 'assignments'>('map');
   const [territories, setTerritories] = useState<Territory[]>([]);
+  const [territoryError, setTerritoryError] = useState<string | null>(null);
+  const [territoryNotice, setTerritoryNotice] = useState<string | null>(null);
+  const pendingCreate = useRef<{ key: string; requestId: string } | null>(null);
   const [operationType, setOperationType] = useState<'assigning' | 'unclaiming' | 'deleting'>('unclaiming');
   const [loadError, setLoadError] = useState<string | null>(null);
   const [usersLoadError, setUsersLoadError] = useState<string | null>(null);
@@ -105,9 +112,9 @@ export default function LeadManagementPage() {
         const [roster, loadedTerritories] = await withLoadTimeout(
           Promise.all([
             loadUsersWithRosterRetry(getUsersAsync, getAllUsers),
-            getTerritoriesAsync(),
+            loadManagedTerritories(territoryApi).catch((e) => { setTerritoryError(territoryErrorText(e, 'Territories could not be loaded.')); return [] as Territory[]; }),
           ]),
-          'getUsersAsync/getTerritoriesAsync',
+          'getUsersAsync/loadManagedTerritories',
         );
         const loadedUsers = roster.users;
         setUsersLoadError(roster.error);
@@ -165,8 +172,8 @@ export default function LeadManagementPage() {
   const handleUpdate = async () => {
     setSelectedLeads(new Set());
     try {
-      const loadedTerritories = await getTerritoriesAsync();
-      setTerritories(loadedTerritories);
+      const loadedTerritories = await loadManagedTerritories(territoryApi).catch((e) => { setTerritoryError(territoryErrorText(e, 'Territories could not be loaded.')); return null; });
+      if (loadedTerritories) setTerritories(loadedTerritories);
       if (currentUser) {
         await refreshPins(currentUser, mapCenter, mapZoom);
       }
@@ -178,87 +185,40 @@ export default function LeadManagementPage() {
   };
 
   const handleTerritoryDrawn = async (leadIds: string[], polygon: [number, number][]) => {
-    console.log('Territory drawn, leads inside:', leadIds.length);
     setSelectedLeads(new Set(leadIds));
     setDrawingMode(false);
 
-    // In assign mode, save the territory polygon and auto-assign leads
+    // Assign mode: one server call path (the same as the phone app) validates the boundary, checks overlap, scopes to
+    // the manager's team and only moves pins that are still unworked. The browser writes nothing itself.
     if (mode === 'assign' && assignToUser && polygon.length >= 3) {
       const user = activeAssignableUsers.find(u => u.id === assignToUser);
-      if (user) {
-        setOperationType('assigning');
-        setIsDeleting(true);
-        
-        try {
-          // Convert polygon to Firestore-compatible format
-          const polygonObjects = polygon.map(([lat, lng]) => ({ lat, lng }));
-          
-          // 1. Save the territory first
-          await saveTerritory({
-            userId: user.id,
-            userName: user.name,
-            userColor: user.color || '#6b7280',
-            polygon: polygonObjects,
-            leadIds,
-            createdAt: new Date(),
-            createdBy: currentUser?.id || 'unknown',
-          });
-          
-          console.log('Territory saved to Firestore');
-
-          // 2. Auto-assign all leads inside the territory
-          const leadsToAssign = leadIds.length;
-          setProgress({ current: 0, total: leadsToAssign });
-
-          let processed = 0;
-          const batchSize = 30;
-
-          for (let i = 0; i < leadIds.length; i += batchSize) {
-            const batch = leadIds.slice(i, i + batchSize);
-            
-            await Promise.all(
-              batch.map(async (leadId) => {
-                try {
-                  const lead = leads.find(l => l.id === leadId);
-                  if (!lead) return;
-                  
-                  // Preserve existing status, only assign if not already claimed
-                  const updatedLead: Lead = {
-                    ...lead,
-                    assignedTo: user.id,
-                    assignedAt: new Date(),
-                    // Only set status to 'assigned' if lead is unclaimed
-                    ...(lead.status === 'unclaimed' ? { status: 'assigned' } : {}),
-                  };
-                  
-                  await saveLeadAsync(updatedLead);
-                  processed++;
-                } catch (err) {
-                  console.error(`Failed to assign lead ${leadId}:`, err);
-                }
-              })
-            );
-
-            setProgress({ current: processed, total: leadsToAssign });
-
-            if (i + batchSize < leadIds.length) {
-              await new Promise(resolve => setTimeout(resolve, 200));
-            }
-          }
-
-          // 3. Reload territories and leads
-          const loadedTerritories = await getTerritoriesAsync();
-          setTerritories(loadedTerritories);
-          await handleUpdate();
-          
-          alert(`Territory created! Assigned ${processed} leads to ${user.name}.`);
-        } catch (error) {
-          console.error('Failed to save territory:', error);
-          alert('Failed to create territory. Please try again.');
-        } finally {
-          setIsDeleting(false);
-          setProgress({ current: 0, total: 0 });
-        }
+      if (!user) {
+        setTerritoryError('Choose a rep to assign this territory to.');
+        return;
+      }
+      setOperationType('assigning');
+      setIsDeleting(true);
+      setTerritoryError(null);
+      try {
+        const boundary = boundaryForSave(polygon);
+        const retry = pendingCreate.current?.key === JSON.stringify([user.id, boundary]) ? pendingCreate.current : null;
+        const attempt = retry || { key: JSON.stringify([user.id, boundary]), requestId: crypto.randomUUID() };
+        pendingCreate.current = attempt;
+        const result = await createTerritoryViaApi(
+          territoryApi,
+          { requestId: attempt.requestId, userId: user.id, name: `${user.name}’s area`, polygon: boundary },
+          (p) => setProgress({ current: p.changed, total: Math.max(p.changed, leadIds.length) }),
+        );
+        pendingCreate.current = null;
+        await handleUpdate();
+        setTerritoryNotice(`Territory created. ${result.changed} pin${result.changed === 1 ? '' : 's'} assigned to ${user.name}${result.skipped ? `; ${result.skipped} skipped (already worked or claimed)` : ''}.`);
+      } catch (error) {
+        console.error('Failed to save territory:', error);
+        setTerritoryError(`${territoryErrorText(error, 'The territory could not be saved.')} Your boundary was not changed; draw it again or retry.`);
+        await handleUpdate();
+      } finally {
+        setIsDeleting(false);
+        setProgress({ current: 0, total: 0 });
       }
     }
   };
@@ -300,63 +260,22 @@ export default function LeadManagementPage() {
   const handleTerritoryDelete = async (territoryId: string) => {
     const territory = territories.find(t => t.id === territoryId);
     if (!territory) return;
-
+    if (!territory.version) {
+      setTerritoryError('This territory is out of date. Reload the page and try again.');
+      return;
+    }
     setOperationType('deleting');
     setIsDeleting(true);
-    setProgress({ current: 0, total: territory.leadIds.length });
-
+    setTerritoryError(null);
     try {
-      // 1. Unassign all leads in this territory (but preserve disposition history)
-      let processed = 0;
-      const batchSize = 30;
-
-      for (let i = 0; i < territory.leadIds.length; i += batchSize) {
-        const batch = territory.leadIds.slice(i, i + batchSize);
-        
-        await Promise.all(
-          batch.map(async (leadId) => {
-            try {
-              const lead = leads.find(l => l.id === leadId);
-              if (!lead) return;
-              
-              // Unassign but keep disposition, dispositionHistory, and all other data
-              // Preserve the actual disposition status (not generic 'dispositioned')
-              const updatedLead: Lead = {
-                ...lead,
-                assignedTo: undefined,
-                assignedAt: undefined,
-                status: lead.disposition || lead.status, // Keep actual disposition or current status
-                // Explicitly preserve disposition data
-                disposition: lead.disposition,
-                dispositionedAt: lead.dispositionedAt,
-                dispositionHistory: lead.dispositionHistory,
-              };
-              
-              await saveLeadAsync(updatedLead);
-              processed++;
-            } catch (err) {
-              console.error(`Failed to unassign lead ${leadId}:`, err);
-            }
-          })
-        );
-
-        setProgress({ current: processed, total: territory.leadIds.length });
-
-        if (i + batchSize < territory.leadIds.length) {
-          await new Promise(resolve => setTimeout(resolve, 200));
-        }
-      }
-
-      // 2. Delete the territory
-      await deleteTerritoryAsync(territoryId);
-
-      // 3. Reload data
+      // Archiving removes the boundary. Pins keep their rep and all history; use Transfer or Unclaim to move them.
+      await archiveTerritoryViaApi(territoryApi, { id: territoryId, version: territory.version });
       await handleUpdate();
-
-      alert(`Territory deleted. Unassigned ${processed} leads.\n\nLead history and dispositions have been preserved.`);
+      setTerritoryNotice('Territory deleted. Pins and their history stay with their reps.');
     } catch (error) {
       console.error('Failed to delete territory:', error);
-      alert('Failed to delete territory. Please try again.');
+      setTerritoryError(`${territoryErrorText(error, 'The territory could not be deleted.')} Nothing was changed.`);
+      await handleUpdate();
     } finally {
       setIsDeleting(false);
       setProgress({ current: 0, total: 0 });
@@ -398,14 +317,14 @@ export default function LeadManagementPage() {
               const wasNeverKnocked = lead.status === 'assigned' || lead.status === 'unclaimed';
               const newStatus = wasNeverKnocked ? 'unclaimed' : lead.status;
               
-              const updatedLead: Lead = {
+              const updatedLead: Lead = withManualAssignment({
                 ...lead,
                 claimedBy: undefined,
                 claimedAt: undefined,
                 assignedTo: undefined,
                 assignedAt: undefined,
                 status: newStatus,
-              };
+              });
               
               await saveLeadAsync(updatedLead);
               return true;
@@ -481,12 +400,12 @@ export default function LeadManagementPage() {
               const lead = leads.find(l => l.id === leadId);
               if (!lead) throw new Error('Lead not found');
               
-              const updatedLead: Lead = {
+              const updatedLead: Lead = withManualAssignment({
                 ...lead,
                 assignedTo: assignToUser,
                 assignedAt: new Date(),
                 status: 'assigned',
-              };
+              });
               
               await saveLeadAsync(updatedLead);
               return true;
@@ -754,6 +673,18 @@ export default function LeadManagementPage() {
         )}
       </header>
 
+      {territoryError && (
+        <div className="px-3 py-2 bg-red-50 border-b border-red-200 text-sm text-red-800 flex items-center justify-between gap-3 flex-shrink-0" role="alert">
+          <span>{territoryError}</span>
+          <button type="button" onClick={() => setTerritoryError(null)} className="shrink-0 px-3 py-2 rounded bg-white border border-red-300 text-red-900">Dismiss</button>
+        </div>
+      )}
+      {territoryNotice && (
+        <div className="px-3 py-2 bg-green-50 border-b border-green-200 text-sm text-green-800 flex items-center justify-between gap-3 flex-shrink-0" role="status">
+          <span>{territoryNotice}</span>
+          <button type="button" onClick={() => setTerritoryNotice(null)} className="shrink-0 px-3 py-2 rounded bg-white border border-green-300 text-green-900">OK</button>
+        </div>
+      )}
       {loadError && (
         <div className="px-3 py-2 bg-amber-50 border-b border-amber-200 text-sm text-amber-800 flex items-center justify-between gap-3 flex-shrink-0" role="alert">
           <span>Could not finish loading leads: {loadError}. The page is usable — retry or pan the map.</span>

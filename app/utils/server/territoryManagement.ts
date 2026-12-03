@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { enqueueTerritoryAssignment, territoryQueueReady } from "./territoryQueue";
-import { territoryV2, validTerritoryId } from "./territoryManagementV2";
+import { territoryErrorCode, territoryV2, validTerritoryId } from "./territoryManagementV2";
 import { createHash } from "node:crypto";
 import { type DocumentSnapshot } from "firebase-admin/firestore";
 import type { adminAuth, adminDb } from "../firebase-admin";
@@ -15,9 +15,13 @@ import {
   mayReceiveTerritory,
   polygonsOverlap,
   territoryBounds,
+  validateNewTerritoryPolygon,
   validateTerritoryPolygon,
   type TerritoryMember,
 } from "@/app/utils/territoryManager";
+
+/** Pages (200 pins each) one legacy V1 transfer call may run before it reports resumeRequired. */
+const TRANSFER_PAGES_PER_REQUEST = 20;
 
 export function createTerritoryHandlers(dependencies: {
   adminAuth: typeof adminAuth;
@@ -65,13 +69,11 @@ export function createTerritoryHandlers(dependencies: {
   function errorResponse(error: unknown) {
     const e = error as { status?: number; message?: string };
     if (!e.status) console.error("[territory-management]", error);
+    const status = e.status || 500;
+    const message = e.status ? e.message! : "Territories could not be saved. Check your connection and retry.";
     return NextResponse.json(
-      {
-        error: e.status
-          ? e.message
-          : "Territories could not be saved. Check your connection and retry.",
-      },
-      { status: e.status || 500, headers: { "Cache-Control": "no-store" } }
+      { error: message, code: territoryErrorCode(status, message) },
+      { status, headers: { "Cache-Control": "no-store" } }
     );
   }
   function serialize(doc: DocumentSnapshot, summary = false) {
@@ -85,7 +87,7 @@ export function createTerritoryHandlers(dependencies: {
       polygon: d.polygon || [],
       leadIds: summary ? [] : d.leadIds || [],
       leadCount: d.leadCount ?? (Array.isArray(d.leadIds) ? d.leadIds.length : 0),
-      assignment: d.assignment ? {id:d.assignment.id, done:d.assignment.done, changed:d.assignment.changed, scanned:d.assignment.scanned, targetId:d.assignment.targetId} : null,
+      assignment: d.assignment ? {id:d.assignment.id, done:d.assignment.done, changed:d.assignment.changed, scanned:d.assignment.scanned, targetId:d.assignment.targetId, blocked:d.assignment.blocked || null} : null,
       version: version(doc),
     };
   }
@@ -93,6 +95,17 @@ export function createTerritoryHandlers(dependencies: {
     try {
       const actor = await actorFor(req),
         db = adminDb();
+      const versionOf = req.nextUrl.searchParams.get("version");
+      if (versionOf) {
+        // One territory's current version, for Undo and stale checks: two point reads, no collection scan.
+        if (!validTerritoryId(versionOf)) fail("Choose a territory.");
+        let doc = await db.collection("territories").doc(versionOf).get(), archived = false;
+        if (!doc.exists) { doc = await db.collection("archived_territories").doc(versionOf).get(); archived = doc.exists; }
+        if (!doc.exists) fail("This territory is no longer available. Refresh your list.", 404);
+        const d = doc.data()!;
+        if (!inManagerTeam(actor, member(await db.collection("users").doc(d.userId).get()))) fail("This territory belongs to another team.", 403);
+        return NextResponse.json({ id: doc.id, version: version(doc), archived, assignment: d.assignment ? { id: d.assignment.id, done: d.assignment.done, changed: d.assignment.changed, blocked: d.assignment.blocked || null } : null }, { headers: { "Cache-Control": "no-store" } });
+      }
       const [people, areas] = await Promise.all([
         db.collection("users").get(),
         db.collection("territories").get(),
@@ -104,7 +117,7 @@ export function createTerritoryHandlers(dependencies: {
       return NextResponse.json(
         {
           actor,
-          capabilities: {pagedAssignments: true, backgroundAssignments: queue.ready()},
+          capabilities: {pagedAssignments: true, backgroundAssignments: queue.ready(), undo: true, restore: true},
           members: allMembers.filter((m) => scope.has(m.id)),
           territories: areas.docs
             .filter((d) => !d.data().archived && scope.has(d.data().userId))
@@ -141,6 +154,14 @@ export function createTerritoryHandlers(dependencies: {
           const owner=member(await db.collection('users').doc(data.userId).get());
           if (!inManagerTeam(actor,target) || !inManagerTeam(actor,owner)) fail('This territory belongs to another team.',403);
           result={id:body.id,operationId:data.assignment.id,changed:data.assignment.changed,done:data.assignment.done};
+          // The retrying manager takes the job over: the worker used to run only as the manager who started it, so a
+          // manager who was deactivated or demoted left the job unfinishable. Scope was checked just above.
+          if (!data.assignment.done) await db.runTransaction(async (tx) => {
+            const ref = db.collection('territories').doc(body.id);
+            const fresh = (await tx.get(ref)).data();
+            if (!fresh?.assignment || fresh.assignment.id !== data.assignment.id || fresh.assignment.done) return;
+            tx.update(ref, { 'assignment.retryActorId': actor.id, 'assignment.blocked': null, updatedAt: new Date().toISOString() });
+          });
         }
         let queueError='';
         if (!result.done) {
@@ -151,7 +172,15 @@ export function createTerritoryHandlers(dependencies: {
         }
         return NextResponse.json({...result,background:true,queued:!queueError,queueError},{headers:{'Cache-Control':'no-store'}});
       }
-      if (["preview-v2", "begin-assignment", "continue-assignment"].includes(action)) {
+      if (action === "transfer") {
+        // V1 transfer only walked the stored leadIds, which paged territories do not keep, so it handed over the
+        // boundary and moved nothing. Run the paged transfer instead, to completion, for older apps and scripts.
+        let progress = (await territoryV2(db, actor, { action: "begin-assignment", kind: "transfer", requestId: body.requestId, id: body.id, version: body.version, userId: body.userId })) as { done: boolean; changed: number; skipped: number; operationId: string };
+        for (let page = 0; page < TRANSFER_PAGES_PER_REQUEST && !progress.done; page++)
+          progress = (await territoryV2(db, actor, { action: "continue-assignment", id: body.id, operationId: body.requestId })) as typeof progress;
+        return NextResponse.json({ success: true, id: body.id, changed: progress.changed, skipped: progress.skipped, done: progress.done, ...(progress.done ? {} : { resumeRequired: true, operationId: progress.operationId }) }, { headers: { "Cache-Control": "no-store" } });
+      }
+      if (["preview-v2", "begin-assignment", "continue-assignment", "undo-assignment", "restore"].includes(action)) {
         return NextResponse.json(await territoryV2(db, actor, body), {headers:{"Cache-Control":"no-store"}});
       }
       if (
@@ -159,7 +188,6 @@ export function createTerritoryHandlers(dependencies: {
           "preview",
           "create",
           "rename",
-          "transfer",
           "archive",
           "archive-many",
         ].includes(action)
@@ -168,7 +196,7 @@ export function createTerritoryHandlers(dependencies: {
       if (action === "preview") {
         let polygon;
         try {
-          polygon = validateTerritoryPolygon(body.polygon);
+          polygon = validateNewTerritoryPolygon(body.polygon);
         } catch (e) {
           return fail((e as Error).message);
         }
@@ -408,9 +436,7 @@ export function createTerritoryHandlers(dependencies: {
         }
         let polygon;
         try {
-          polygon = validateTerritoryPolygon(
-            action === "create" ? body.polygon : data?.polygon
-          );
+          polygon = action === "create" ? validateNewTerritoryPolygon(body.polygon) : validateTerritoryPolygon(data?.polygon);
         } catch (e) {
           return fail((e as Error).message);
         }

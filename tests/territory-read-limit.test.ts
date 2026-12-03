@@ -96,7 +96,7 @@ describe('territory read limit', () => {
     const partial = withTerritoryTruncation({ territories: [], members: [] }, 199);
     assert.equal(Object.hasOwn(partial, 'truncated'), false);
     const source = readFileSync(new URL('../app/api/team-areas/route.ts', import.meta.url), 'utf8');
-    assert.match(source, /territoryQuery\.limit\(TEAM_AREA_TERRITORY_LIMIT\)/);
+    assert.match(source, /\.limit\(TEAM_AREA_TERRITORY_LIMIT\)/);
     assert.match(source, /\[team-areas\] territories truncated/);
   });
 
