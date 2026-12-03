@@ -435,17 +435,40 @@ describe('territory requests: GET ?mine=1 (requester list)', () => {
     assert.equal(body.requests[19].id, ID(3), 'the oldest two are dropped');
   });
 
-  it('requires a bearer token; test and unapproved accounts are refused; a limit query cannot raise the cap', async () => {
+  it('requires a bearer token; unapproved accounts are refused; a limit query cannot raise the cap', async () => {
     await seedRequest(1);
     assert.equal((await call('GET', null, { query: '?mine=1' })).status, 401);
-    await db.collection('users').doc('demoFlag').set({ ...ACTIVE, role: 'setter', name: 'Demo', isTestAccount: true });
-    assert.equal((await (await call('GET', 'demoFlag', { query: '?mine=1' })).json()).code, 'test_account');
+    await db.collection('users').doc('pendingUser').set({ ...ACTIVE, role: 'setter', approved: false, approvalStatus: 'pending', name: 'P' });
+    const pend = await call('GET', 'pendingUser', { query: '?mine=1' });
+    assert.equal(pend.status, 403);
+    assert.equal((await pend.json()).code, 'not_approved');
     const over = await (await call('GET', 'rep', { query: '?mine=1&limit=100000' })).json();
     assert.equal(over.limit, 20);
     // Admin list and badge stay admin-only even when a rep is signed in.
     assert.equal((await call('GET', 'rep')).status, 403);
     assert.equal((await call('GET', 'rep', { query: '?countOnly=1' })).status, 403);
     assert.equal((await call('GET', 'rep', { query: '?status=pending' })).status, 403);
+  });
+
+  it('demo and TEST accounts get an empty list (200) on GET ?mine=1; POST stays refused', async () => {
+    const odd: Record<string, Record<string, unknown>> = {
+      demoTeam: { ...ACTIVE, role: 'setter', name: 'Demo', team: 'TEST' },
+      demoFlag: { ...ACTIVE, role: 'setter', name: 'Demo', isTestAccount: true },
+      demoData: { ...ACTIVE, role: 'setter', name: 'Demo', testData: true },
+    };
+    for (const [id, data] of Object.entries(odd)) await db.collection('users').doc(id).set(data);
+    // A leftover request for a test uid must not leak through the list.
+    await seedRequest(9, { requesterUid: 'demoFlag', requesterName: 'Demo', name: 'Should not appear' });
+    for (const id of Object.keys(odd)) {
+      const res = await call('GET', id, { query: '?mine=1' });
+      assert.equal(res.status, 200, id);
+      const body = await res.json();
+      assert.deepEqual(body.requests, [], id);
+      assert.equal(body.limit, 20, id);
+      const post = await call('POST', id, { body: { action: 'create', id: ID(100 + Object.keys(odd).indexOf(id)), name: 'Nope', polygon: square() } });
+      assert.equal(post.status, 403, id);
+      assert.equal((await post.json()).code, 'test_account', id);
+    }
   });
 
   it('an admin using mine=1 sees only their own requests, not the review queue', async () => {
