@@ -22,16 +22,16 @@ function outcome(status: EmpowerOutcome["status"], attempted = true): EmpowerOut
   return { status, message: status, attempted };
 }
 
-test("release 14.32 build 178 is the same number in the app, iOS, and Android", () => {
+test("release 14.33 build 179 is the same number in the app, iOS, and Android", () => {
   const release = JSON.parse(read("app/mobile/_lib/release.json"));
-  assert.equal(release.version, "14.32");
-  assert.equal(release.build, 178);
+  assert.equal(release.version, "14.33");
+  assert.equal(release.build, 179);
   const project = read("ios/App/App.xcodeproj/project.pbxproj");
-  assert.deepEqual([...project.matchAll(/MARKETING_VERSION = ([0-9.]+);/g)].map((m) => m[1]), ["14.32", "14.32"]);
-  assert.deepEqual([...project.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((m) => m[1]), ["178", "178"]);
+  assert.deepEqual([...project.matchAll(/MARKETING_VERSION = ([0-9.]+);/g)].map((m) => m[1]), ["14.33", "14.33"]);
+  assert.deepEqual([...project.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((m) => m[1]), ["179", "179"]);
   const gradle = read("android/app/build.gradle");
-  assert.match(gradle, /versionName "14\.32"/);
-  assert.match(gradle, /versionCode 178\b/);
+  assert.match(gradle, /versionName "14\.33"/);
+  assert.match(gradle, /versionCode 179\b/);
 });
 
 test("the client already sends address, phone, email, estimatedBand, county and household size, and does not add a new income key", () => {

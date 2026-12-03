@@ -513,19 +513,19 @@ test("T13 setters never call the overview and the production role set stays A", 
   assert.deepEqual(result.points, []);
 });
 
-test("T14 release 14.32 build 178 is the same number everywhere", () => {
+test("T14 release 14.33 build 179 is the same number everywhere", () => {
   const release = JSON.parse(read("app/mobile/_lib/release.json"));
-  assert.equal(release.version, "14.32");
-  assert.equal(release.build, 178);
+  assert.equal(release.version, "14.33");
+  assert.equal(release.build, 179);
   const project = read("ios/App/App.xcodeproj/project.pbxproj");
-  assert.deepEqual([...project.matchAll(/MARKETING_VERSION = ([0-9.]+);/g)].map((match) => match[1]), ["14.32", "14.32"]);
-  assert.deepEqual([...project.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((match) => match[1]), ["178", "178"]);
+  assert.deepEqual([...project.matchAll(/MARKETING_VERSION = ([0-9.]+);/g)].map((match) => match[1]), ["14.33", "14.33"]);
+  assert.deepEqual([...project.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((match) => match[1]), ["179", "179"]);
   const gradle = read("android/app/build.gradle");
-  assert.match(gradle, /versionName "14\.32"/);
-  assert.match(gradle, /versionCode 178\b/);
-  assert.match(read("tests/mobile/silent-sync-v1418.test.ts"), /X-Raydar-Build"\], "178"/);
-  assert.match(read("tests/mobile/release-v1418.test.ts"), /build 178/);
-  assert.match(read("tests/mobile/hot-3pl-android-v1422.test.ts"), /release\.build, 178/);
+  assert.match(gradle, /versionName "14\.33"/);
+  assert.match(gradle, /versionCode 179\b/);
+  assert.match(read("tests/mobile/silent-sync-v1418.test.ts"), /X-Raydar-Build"\], "179"/);
+  assert.match(read("tests/mobile/release-v1418.test.ts"), /build 179/);
+  assert.match(read("tests/mobile/hot-3pl-android-v1422.test.ts"), /release\.build, 179/);
 });
 
 test("T15 knockCount.ts is unchanged and this change does not touch the server", () => {

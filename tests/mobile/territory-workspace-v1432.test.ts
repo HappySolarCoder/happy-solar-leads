@@ -255,6 +255,7 @@ test("Check on an already-landed transfer collapses the sheet and Undo sends", a
   const before = ui.sent.length;
   await click("Undo");
   await waitFor("Moved back");
+  assertVisibleOutcome("Moved back");
   const undo = ui.sent.slice(before).find((body) => body.action === "begin-assignment");
   assert.ok(undo);
   assert.equal(undo.kind, "transfer");
@@ -330,6 +331,7 @@ test("one Undo tap while a transfer is still finishing sends the undo when it fi
   assert.equal(buttonNamed("Finishing…").disabled, true);
   ui.settleAssignment();
   await waitFor("Moved back", 20000);
+  assertVisibleOutcome("Moved back");
   const undo = ui.sent.slice(before).filter((body) => body.action === "begin-assignment");
   assert.equal(undo.length, 1);
   assert.equal(undo[0].userId, "taylor");

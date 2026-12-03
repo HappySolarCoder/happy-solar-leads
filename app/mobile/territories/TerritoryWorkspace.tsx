@@ -737,8 +737,8 @@ export default function TerritoryWorkspace({
           dropRecent(storage(), current.undo.actorId, current.undo.targetId);
           setRecents(readRecents(storage(), current.undo.actorId));
         }
-        setToast(null);
-        if (current.kind === "transfer") setNotice(MOVED_BACK_LABEL(result.changed));
+        if (current.kind === "transfer") showOutcomeToast(MOVED_BACK_LABEL(result.changed));
+        else setToast(null);
         try { await reload(); } catch {
           setError("Undone, but the list could not refresh. Tap Refresh.");
         }
