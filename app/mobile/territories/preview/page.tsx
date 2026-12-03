@@ -141,6 +141,8 @@ export default function TerritoryPreview() {
           id,
           version: live.version,
           archived: false,
+          userId: live.userId,
+          name: live.name,
           assignment: live.assignment ?? null,
         } as T;
       }
@@ -287,6 +289,14 @@ export default function TerritoryPreview() {
         <label><input type="checkbox" checked={undoOn} onChange={(event) => setUndoOn(event.target.checked)} /> Undo</label>
         <label><input type="checkbox" checked={restoreOn} onChange={(event) => setRestoreOn(event.target.checked)} /> Restore</label>
         <label><input type="checkbox" checked={hang} onChange={(event) => setHang(event.target.checked)} /> Hang saves</label>
+        <button type="button" onClick={() => {
+          data.current.territories = data.current.territories.filter((area) => area.id !== "demo-north");
+          archived.current = archived.current.filter((area) => area.id !== "demo-north");
+        }}>Forget Maple</button>
+        <button type="button" onClick={() => {
+          const area = data.current.territories.find((item) => item.id === "demo-west");
+          if (area) Object.assign(area, { userId: "demo-rep", userName: "Taylor Reed", userColor: "#B28437" });
+        }}>Land Parkside on Taylor</button>
       </div>
       <TerritoryWorkspace key={`${undoOn}-${restoreOn}`} initialData={initial} request={request} preview />
     </>

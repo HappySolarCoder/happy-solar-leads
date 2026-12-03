@@ -1,5 +1,17 @@
 import type { TerritoryPoint } from "@/app/types/territory";
 export type DrawingTool = "rectangle" | "corners" | "freehand";
+
+export function drawingHint(tool: DrawingTool, count: number, pan: boolean) {
+  if (tool === "freehand") {
+    return pan ? "Drag or pinch to position the map" : "Trace the boundary • lift to finish";
+  }
+  if (tool === "rectangle") {
+    if (count === 1) return "Tap the opposite corner";
+    if (count === 4) return "4 corners • rectangle ready";
+    return "Tap the first corner of your rectangle";
+  }
+  return `Tap each corner • ${count} corners`;
+}
 export function rectangleCorners(
   a: TerritoryPoint,
   b: TerritoryPoint

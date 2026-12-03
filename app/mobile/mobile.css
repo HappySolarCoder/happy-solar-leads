@@ -1766,7 +1766,7 @@
 .raydar-mobile .rt-map-section{min-height:0;position:relative}.raydar-mobile .rt-map-wrap,.raydar-mobile .rt-map{width:100%;height:100%;position:relative;background:#ebf1f5}.raydar-mobile .rt-map{z-index:0}.raydar-mobile .rt-drawing .rt-map{cursor:crosshair}
 .raydar-mobile .rt-map-actions{position:absolute;z-index:500;top:12px;right:12px;display:flex;gap:7px}.raydar-mobile .rt-map-actions button{box-shadow:0 3px 12px #304b5e18}
 .raydar-mobile .rt-north{position:absolute;top:116px;left:13px;z-index:400;background:#fffcf5ed;padding:8px;border-radius:9px;font-size:12px;font-weight:750}
-.raydar-mobile .rt-map-hint,.raydar-mobile .rt-map-message{position:absolute;bottom:26px;left:16px;right:16px;margin:auto;max-width:420px;z-index:450;background:#fffcf5ee;border:1px solid #dce5e9;box-shadow:0 4px 18px #304b5e16;padding:9px 13px;border-radius:12px;font-size:12px;text-align:center;pointer-events:auto}
+.raydar-mobile .rt-map-hint,.raydar-mobile .rt-map-message{position:absolute;bottom:26px;left:16px;right:16px;margin:auto;max-width:420px;z-index:450;background:#fffcf5ee;border:1px solid #dce5e9;box-shadow:0 4px 18px #304b5e16;padding:9px 13px;border-radius:12px;font-size:12px;text-align:center;pointer-events:none}
 .raydar-mobile .rt-map-message{bottom:70px}.raydar-mobile .rt-corner{font-size:10px;padding:1px 4px;color:#304b5e;box-shadow:none}
 .raydar-mobile .rt-panel{padding:22px;overflow:auto;border-left:1px solid #dce5e9;padding-bottom:calc(22px + env(safe-area-inset-bottom))}
 .raydar-mobile .rt-panel-heading{display:flex;gap:12px;align-items:center;justify-content:space-between;margin-bottom:16px}.raydar-mobile .rt-panel h2{font-size:20px;line-height:1.25;font-weight:750;margin:0 0 4px}.raydar-mobile .rt-panel-heading p{font-size:12px;color:#617382;margin:0}
@@ -1837,8 +1837,7 @@ html[data-native] .raydar-mobile .rt-shell { height: var(--app-height); padding-
 @media(max-width:900px) {
   .raydar-mobile .rt-body { position:relative; display:block; overflow:hidden; }
   .raydar-mobile .rt-map-section { width:100%; height:100%; }
-  .raydar-mobile .rt-sheet { position:absolute; z-index:650; left:0; right:0; bottom:0; height:56%; max-height:100%; border-radius:20px 20px 0 0; border:1px solid #B3C9D8; background:#FFFCF5; box-shadow:0 -6px 24px #304b5e20; padding:0; transform:translateY(var(--rt-sheet-drag,0px)); transition:transform 180ms ease-out; }
-  .raydar-mobile .rt-sheet.is-collapsed { transform:translateY(calc(100% - var(--rt-sheet-collapsed, 52px) + var(--rt-sheet-drag,0px))); }
+  .raydar-mobile .rt-sheet { position:relative; z-index:auto; left:auto; right:auto; bottom:auto; height:56%; max-height:100%; border-radius:20px 20px 0 0; border:1px solid #B3C9D8; background:#FFFCF5; box-shadow:0 -6px 24px #304b5e20; padding:0; transform:none; transition:none; }
   .raydar-mobile .rt-shell .rt-sheet-handle { display:flex; flex:none; width:100%; min-height:var(--rt-sheet-collapsed, 52px); height:var(--rt-sheet-collapsed, 52px); gap:10px; padding:15px 16px 5px; position:relative; border:0; border-radius:20px 20px 0 0; background:#FFFCF5; touch-action:none; user-select:none; cursor:grab; }
   .rt-sheet-grip { position:absolute; top:7px; left:calc(50% - 20px); width:40px; height:4px; border-radius:4px; background:#B3C9D8; }
   .raydar-mobile .rt-sheet-content { padding:8px 16px calc(20px + env(safe-area-inset-bottom)); }
@@ -1848,11 +1847,11 @@ html[data-native] .raydar-mobile .rt-shell { height: var(--app-height); padding-
   .raydar-mobile .rt-drawing .rt-map-message { bottom:218px; }
   .raydar-mobile .rt-map .leaflet-control-attribution { margin-bottom:54px; max-width:100%; }
 }
-@media(prefers-reduced-motion:reduce) { .raydar-mobile .rt-sheet { transition:none; } }
+@media(prefers-reduced-motion:reduce) { .raydar-mobile .rt-sheet-motion { transition:none; } }
 
-.raydar-mobile .rt-sheet.is-dragging { transition:none; }
+.raydar-mobile .rt-sheet-motion.is-dragging { transition:none; }
 
-@media(max-width:900px) { .rt-body:not(.rt-details-collapsed) .rt-map-drawing-tools { visibility:hidden; } }
+@media(max-width:900px) { .rt-sheet-motion:not(.is-settled) .rt-map-drawing-tools { display:none; } }
 
 /* v10 bounded user directories replace Android native selects. */
 .raydar-mobile .rm-person-trigger { display:flex; align-items:center; justify-content:space-between; width:100%; min-width:0; min-height:44px; padding:9px 11px; background:white; border:1px solid #B3C9D8; border-radius:11px; color:#304B5E; }
@@ -1994,6 +1993,7 @@ html[data-native] .raydar-mobile .rt-shell { height: var(--app-height); padding-
 .rt-rep-all { font-weight:650; }
 .rt-picker-proxy { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
 .rt-assign-bar { position:sticky; bottom:0; z-index:2; display:flex; flex-direction:column; gap:8px; padding-top:8px; padding-bottom:env(safe-area-inset-bottom); background:#FFFCF5; }
+@media (max-width: 900px) { .rt-assign-bar { position: static; } }
 .rt-assign { min-height:52px; width:100%; }
 .rt-secondary { min-height:44px; background:#EBF1F5; color:#304B5E; border:1px solid #B3C9D8; border-radius:12px; }
 .raydar-mobile .rt-shell button.rt-danger { background:#B3261E; color:#fff; border-color:#B3261E; min-height:48px; }
@@ -2008,21 +2008,68 @@ html[data-native] .raydar-mobile .rt-shell { height: var(--app-height); padding-
 .rm-person-recent > p { margin:8px 10px 0; font-size:13px; font-weight:700; color:#617382; }
 button.rm-bloom-row { width:100%; border:0; background:transparent; color:inherit; font:inherit; text-align:left; cursor:pointer; }
 
-/* Phone: one measured anchor. --rt-toast-bottom is the distance from the shell bottom to 12px above the visible bottom stack. */
+/* Phone: the toast, hint, and draw tools share the sheet's transform. */
+.rt-sheet-motion { display: contents; }
 @media (max-width: 900px) {
   .raydar-mobile { --rt-sheet-collapsed: 52px; }
   .raydar-mobile .rt-shell { position: relative; }
-  .raydar-mobile .rt-undo {
+  .raydar-mobile .rt-sheet-motion {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: stretch;
+    gap: 12px;
+    position: absolute;
     z-index: 660;
-    bottom: var(--rt-toast-bottom, 16px);
+    left: 0;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    pointer-events: none;
+    transform: translateY(var(--rt-sheet-drag, 0px));
+    transition: transform 180ms ease-out;
   }
-  .raydar-mobile .rt-shell[data-toast-slot="top"] .rt-undo {
+  .raydar-mobile .rt-sheet-motion:has(.rt-sheet.is-collapsed) {
+    transform: translateY(calc(56% - var(--rt-sheet-collapsed, 52px) + var(--rt-sheet-drag, 0px)));
+  }
+  .raydar-mobile .rt-sheet-motion:has(.rt-sheet.rt-sheet-assign.is-collapsed) {
+    transform: translateY(calc(min(48%, 380px) - var(--rt-sheet-collapsed, 52px) + var(--rt-sheet-drag, 0px)));
+  }
+  .raydar-mobile .rt-sheet-motion .rt-sheet,
+  .raydar-mobile .rt-sheet-motion .rt-undo,
+  .raydar-mobile .rt-sheet-motion .rt-still,
+  .raydar-mobile .rt-sheet-motion .rt-map-drawing-tools,
+  .raydar-mobile .rt-sheet-motion .rt-map-message[role="alert"] { pointer-events: auto; }
+  .raydar-mobile .rt-sheet-motion .rt-undo {
+    position: relative;
+    left: auto;
+    right: auto;
+    top: auto;
     bottom: auto;
-    top: var(--rt-toast-top, 72px);
-  }
-  .raydar-mobile .rt-shell[data-toast-dodge="north"] .rt-undo {
-    left: var(--rt-toast-left, 84px);
-    width: calc(100% - var(--rt-toast-left, 84px) - 12px);
     transform: none;
+    z-index: 1;
+    width: min(420px, calc(100% - 24px));
+    margin: 0 12px;
+  }
+  .raydar-mobile .rt-sheet-motion .rt-map-hint,
+  .raydar-mobile .rt-sheet-motion .rt-map-message {
+    position: static;
+    left: auto;
+    right: auto;
+    bottom: auto;
+    max-width: none;
+    margin: 0 12px;
+    pointer-events: none;
+  }
+  .raydar-mobile .rt-sheet-motion .rt-map-message[role="alert"] { pointer-events: auto; }
+  .raydar-mobile .rt-sheet-motion .rt-map-drawing-tools {
+    position: relative;
+    left: auto;
+    right: auto;
+    bottom: auto;
+    transform: none;
+    z-index: auto;
+    width: calc(100% - 24px);
+    margin: 0 12px;
   }
 }

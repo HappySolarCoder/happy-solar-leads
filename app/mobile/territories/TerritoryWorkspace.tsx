@@ -23,9 +23,9 @@ import {
   type TerritoryReview,
 } from "@/app/utils/territoryManager";
 import PlaceSearch, { type Place } from "./PlaceSearch";
-import { rectangleCorners, type DrawingTool } from "./drawing";
+import { drawingHint, rectangleCorners, type DrawingTool } from "./drawing";
 import PersonPicker from "../_components/PersonPicker";
-import TerritorySheet from "./TerritorySheet";
+import TerritorySheet, { usePhoneSheet } from "./TerritorySheet";
 import MobileDialog from "../_components/MobileDialog";
 import {
   retryTerritoryAssignment,
@@ -87,7 +87,6 @@ import {
 } from './undoAction';
 import RepStrip from './_components/RepStrip';
 import UndoToast from './_components/UndoToast';
-import { placeTerritoryToast } from './toastAnchor';
 const TerritoryMap = dynamic(() => import("./TerritoryMap"), {
   ssr: false,
   loading: () => (
@@ -156,6 +155,9 @@ export default function TerritoryWorkspace({
   const [deleteAll, setDeleteAll] = useState(false);
   const deleteOperations = useRef(new Map<string, string>());
   const [collapsed, setCollapsed] = useState(false);
+  const [drawPan, setDrawPan] = useState(false);
+  const [mapStatus, setMapStatus] = useState("");
+  const phone = usePhoneSheet();
   const [boundaryComplete, setBoundaryComplete] = useState(false);
   const [searchPlace, setSearchPlace] = useState<Place | null>(null);
   const [nameTouched, setNameTouched] = useState(false);
@@ -950,46 +952,6 @@ export default function TerritoryWorkspace({
     return () => observer.disconnect();
   }, [collapsed, mode, boundaryComplete, reassigning]);
   useEffect(() => {
-    const shell = document.querySelector(".rt-shell");
-    if (!(shell instanceof HTMLElement)) return;
-    let frame = 0;
-    let later = 0;
-    let laterStill = 0;
-    const raf = window.requestAnimationFrame?.bind(window) ?? ((fn: () => void) => window.setTimeout(fn, 16));
-    const caf = window.cancelAnimationFrame?.bind(window) ?? ((id: number) => window.clearTimeout(id));
-    const apply = () => { try { placeTerritoryToast(shell); } catch { /* The shell is not laid out yet. */ } };
-    const schedule = () => {
-      caf(frame);
-      frame = raf(apply);
-      window.clearTimeout(later);
-      window.clearTimeout(laterStill);
-      later = window.setTimeout(apply, 320);
-      laterStill = window.setTimeout(apply, 700);
-    };
-    schedule();
-    const observer = new ResizeObserver(schedule);
-    const watch = () => {
-      observer.observe(shell);
-      for (const node of shell.querySelectorAll(".rt-sheet, .rt-map-drawing-tools, .rt-map-hint, .rt-map-message, .rt-header, .rt-edit-corner")) {
-        if (node instanceof HTMLElement) observer.observe(node);
-      }
-    };
-    watch();
-    const mutations = new MutationObserver(() => { watch(); schedule(); });
-    mutations.observe(shell, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "hidden", "style"] });
-    shell.addEventListener("transitionend", schedule);
-    window.addEventListener("resize", schedule);
-    return () => {
-      caf(frame);
-      window.clearTimeout(later);
-      window.clearTimeout(laterStill);
-      observer.disconnect();
-      mutations.disconnect();
-      shell.removeEventListener("transitionend", schedule);
-      window.removeEventListener("resize", schedule);
-    };
-  }, [mode, collapsed, boundaryComplete, drawingTool, points.length, toast, outcomeToast, mapError]);
-  useEffect(() => {
     if (!toast || toast.undoing || toast.error || toast.finishing) return;
     const left = toast.expiresAt - Date.now();
     if (left <= 0) {
@@ -1095,6 +1057,80 @@ export default function TerritoryWorkspace({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [toast]);
+  function drawingTools() {
+    if (mode !== "draw" || boundaryComplete) return null;
+    return (
+      <div className="rt-map-drawing-tools">
+        <div className="rt-draw-tools" role="group" aria-label="Boundary tool">
+          {(
+            [
+              ["rectangle", "Rectangle"],
+              ["corners", "Corners"],
+              ["freehand", "Draw"],
+            ] as const
+          ).map(([tool, label]) => (
+            <button
+              key={tool}
+              aria-pressed={drawingTool === tool}
+              disabled={busy}
+              onClick={() => redraw(tool)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="rt-drawing-actions">
+          <button
+            aria-label={drawingTool === "corners" ? "Undo corner" : "Clear area"}
+            disabled={!points.length || busy}
+            onClick={() => setPoints((p) => drawingTool === "corners" ? p.slice(0, -1) : [])}
+          >
+            <Undo2 size={16} />
+            {drawingTool === "corners" ? "Undo" : "Clear"}
+          </button>
+          <span aria-live="polite">
+            {drawingTool === "rectangle"
+              ? points.length ? "Tap opposite corner" : "Tap first corner"
+              : drawingTool === "corners"
+              ? `${points.length} corners`
+              : "Trace & lift to finish"}
+          </span>
+          {drawingTool === "corners" && (
+            <button className="rt-primary" disabled={points.length < 3 || busy} onClick={() => finishBoundary()}>
+              Done <Check size={16} />
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+  function toastBlock() {
+    if (outcomeToast && !toast) {
+      return (
+        <div className="rt-undo" role="status" aria-live="polite">
+          <p>{outcomeToast}</p>
+        </div>
+      );
+    }
+    if (!toast) return null;
+    return (
+      <>
+        {stillSavingBanner()}
+        <UndoToast
+          label={toast.label}
+          error={toast.error}
+          canUndo={toast.canUndo}
+          finishing={toast.finishing}
+          undoing={toast.undoing}
+          refreshOnly={toast.refreshOnly}
+          onUndo={() => { void performUndo(toast); }}
+          onRetry={() => { void performUndo(toast); }}
+          onRefresh={() => { void userRun(reload); }}
+          onDismiss={() => setToast(null)}
+        />
+      </>
+    );
+  }
   function stillSavingBanner() {
     if (!slow || !busy) return null;
     return (
@@ -1150,6 +1186,10 @@ export default function TerritoryWorkspace({
             bottomInset={bottomInset}
             overlapId={overlapId}
             mapMessage={mapError}
+            dockChrome={phone}
+            fitSignal={`${collapsed ? 1 : 0}:${boundaryComplete ? 1 : 0}:${toast?.label ?? ""}:${outcomeToast}:${mapError}`}
+            onPanChange={setDrawPan}
+            onStatus={setMapStatus}
             onSelect={(id) => {
               if (mode === "list") {
                 setSelected(id);
@@ -1158,70 +1198,25 @@ export default function TerritoryWorkspace({
               }
             }}
           />
-          {mode === "draw" && !boundaryComplete && (
-            <div className="rt-map-drawing-tools">
-              <div
-                className="rt-draw-tools"
-                role="group"
-                aria-label="Boundary tool"
-              >
-                {(
-                  [
-                    ["rectangle", "Rectangle"],
-                    ["corners", "Corners"],
-                    ["freehand", "Draw"],
-                  ] as const
-                ).map(([tool, label]) => (
-                  <button
-                    key={tool}
-                    aria-pressed={drawingTool === tool}
-                    disabled={busy}
-                    onClick={() => redraw(tool)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <div className="rt-drawing-actions">
-                <button
-                  aria-label={
-                    drawingTool === "corners" ? "Undo corner" : "Clear area"
-                  }
-                  disabled={!points.length || busy}
-                  onClick={() =>
-                    setPoints((p) =>
-                      drawingTool === "corners" ? p.slice(0, -1) : []
-                    )
-                  }
-                >
-                  <Undo2 size={16} />
-                  {drawingTool === "corners" ? "Undo" : "Clear"}
-                </button>
-                <span aria-live="polite">
-                  {drawingTool === "rectangle"
-                    ? points.length
-                      ? "Tap opposite corner"
-                      : "Tap first corner"
-                    : drawingTool === "corners"
-                    ? `${points.length} corners`
-                    : "Trace & lift to finish"}
-                </span>
-                {drawingTool === "corners" && (
-                  <button
-                    className="rt-primary"
-                    disabled={points.length < 3 || busy}
-                    onClick={() => finishBoundary()}
-                  >
-                    Done <Check size={16} />
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
+          {!phone && drawingTools()}
         </section>
         <TerritorySheet
           collapsed={collapsed}
           onCollapse={setCollapsed}
+          lead={phone ? (
+            <>
+              {toastBlock()}
+              {mode === "draw" && !boundaryComplete ? (
+                <p className="rt-map-hint">{drawingHint(drawingTool, points.length, drawPan)}</p>
+              ) : null}
+              {mapError ? (
+                <p className="rt-map-message" role="alert">{mapError}</p>
+              ) : mapStatus ? (
+                <p className="rt-map-message" role="status">{mapStatus}</p>
+              ) : null}
+              {drawingTools()}
+            </>
+          ) : null}
           className={mode === "draw" && boundaryComplete ? "rt-sheet-assign" : ""}
           title={
             mode === "list"
@@ -1771,28 +1766,7 @@ export default function TerritoryWorkspace({
           </div>
         </MobileDialog>
       )}
-      {outcomeToast && !toast ? (
-        <div className="rt-undo" role="status" aria-live="polite">
-          <p>{outcomeToast}</p>
-        </div>
-      ) : null}
-      {toast ? (
-        <>
-        {stillSavingBanner()}
-        <UndoToast
-          label={toast.label}
-          error={toast.error}
-          canUndo={toast.canUndo}
-          finishing={toast.finishing}
-          undoing={toast.undoing}
-          refreshOnly={toast.refreshOnly}
-          onUndo={() => { void performUndo(toast); }}
-          onRetry={() => { void performUndo(toast); }}
-          onRefresh={() => { void userRun(reload); }}
-          onDismiss={() => setToast(null)}
-        />
-        </>
-      ) : null}
+      {!phone && toastBlock()}
     </div>
   );
 }

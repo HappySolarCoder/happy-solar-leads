@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 const query = "(max-width: 900px)";
 const subscribe = (fn: () => void) => {
@@ -9,6 +9,10 @@ const subscribe = (fn: () => void) => {
 };
 const snapshot = () => window.matchMedia(query).matches;
 
+export function usePhoneSheet() {
+  return useSyncExternalStore(subscribe, snapshot, () => false);
+}
+
 /** Handle owns the gesture, so scrolling form fields never drags the sheet. */
 export default function TerritorySheet({
   collapsed,
@@ -16,24 +20,50 @@ export default function TerritorySheet({
   title,
   children,
   className = "",
+  lead = null,
 }: {
   collapsed: boolean;
   onCollapse: (value: boolean) => void;
   title: string;
   children: ReactNode;
   className?: string;
+  /** Toast, hint, and draw tools. They ride the same transform as the sheet. */
+  lead?: ReactNode;
 }) {
-  const compact = useSyncExternalStore(subscribe, snapshot, () => false);
+  const compact = usePhoneSheet();
   const hidden = compact && collapsed;
   const panel = useRef<HTMLElement>(null);
+  const motion = useRef<HTMLDivElement>(null);
   const gesture = useRef<{ id: number; y: number; delta: number } | null>(null);
   const swiped = useRef(false);
+  useEffect(() => {
+    const node = motion.current;
+    if (!node) return;
+    if (!hidden) {
+      node.classList.remove("is-settled");
+      return;
+    }
+    const duration = getComputedStyle(node).transitionDuration;
+    if (!duration || duration === "0s") {
+      node.classList.add("is-settled");
+      return;
+    }
+    node.classList.remove("is-settled");
+    const done = (event: Event) => {
+      if (event instanceof TransitionEvent && event.propertyName !== "transform") return;
+      node.classList.add("is-settled");
+    };
+    node.addEventListener("transitionend", done);
+    return () => node.removeEventListener("transitionend", done);
+  }, [hidden]);
   function reset() {
     gesture.current = null;
-    panel.current?.classList.remove("is-dragging");
-    panel.current?.style.removeProperty("--rt-sheet-drag");
+    motion.current?.classList.remove("is-dragging");
+    motion.current?.style.removeProperty("--rt-sheet-drag");
   }
   return (
+    <div ref={motion} className="rt-sheet-motion">
+      {compact ? lead : null}
     <section
       ref={panel}
       className={`rt-panel rt-sheet${hidden ? " is-collapsed" : ""}${className ? ` ${className}` : ""}`}
@@ -49,7 +79,7 @@ export default function TerritorySheet({
         onPointerDown={(e) => {
           if (!e.isPrimary || e.button !== 0) return;
           swiped.current = false;
-          panel.current?.classList.add("is-dragging");
+          motion.current?.classList.add("is-dragging");
           gesture.current = { id: e.pointerId, y: e.clientY, delta: 0 };
           e.currentTarget.setPointerCapture(e.pointerId);
         }}
@@ -61,7 +91,8 @@ export default function TerritorySheet({
           const delta = hidden
             ? Math.max(-limit, Math.min(0, g.delta))
             : Math.min(limit, Math.max(0, g.delta));
-          panel.current?.style.setProperty("--rt-sheet-drag", `${delta}px`);
+          motion.current?.classList.add("is-dragging");
+          motion.current?.style.setProperty("--rt-sheet-drag", `${delta}px`);
         }}
         onPointerUp={(e) => {
           const g = gesture.current;
@@ -97,5 +128,6 @@ export default function TerritorySheet({
         {children}
       </div>
     </section>
+    </div>
   );
 }

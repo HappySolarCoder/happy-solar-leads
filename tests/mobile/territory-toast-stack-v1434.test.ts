@@ -1,4 +1,4 @@
-// Built-bundle stacking audit. Builds when .next is missing or older than the toast sources,
+// Built-bundle stacking audit. Builds when .next is older than the layout sources,
 // then serves `next start` and drives the preview with iPhone touch.
 import test, { before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -14,7 +14,9 @@ const origin = `http://127.0.0.1:${port}`;
 const sources = [
   "app/mobile/mobile.css",
   "app/mobile/territories/TerritoryWorkspace.tsx",
-  "app/mobile/territories/toastAnchor.ts",
+  "app/mobile/territories/TerritorySheet.tsx",
+  "app/mobile/territories/TerritoryMap.tsx",
+  "app/mobile/territories/drawing.ts",
   "app/mobile/territories/undoAction.ts",
   "app/mobile/_lib/release.json",
 ];
@@ -41,7 +43,7 @@ const readLayout = `(() => {
     const style = getComputedStyle(node);
     if (style.display === "none" || style.visibility === "hidden") return false;
     const rect = node.getBoundingClientRect();
-    if (rect.width < 2 || rect.height < 2) return false;
+    if (rect.width < 8 || rect.height < 8) return false;
     let parent = node;
     while (parent) {
       const parentStyle = getComputedStyle(parent);
@@ -52,74 +54,56 @@ const readLayout = `(() => {
     }
     return true;
   };
-  const box = (node) => {
-    let rect = node.getBoundingClientRect();
-    let parent = node.parentElement;
+  const targets = [
+    ...document.querySelectorAll([
+      ".rt-edit-corner",
+      ".rt-map-drawing-tools button",
+      ".rt-sheet button",
+      ".rt-undo button",
+      ".rt-still button",
+      ".rt-place-search input",
+      ".rt-place-search form button",
+      ".rt-map-actions button",
+      ".rt-map-message",
+    ].join(",")),
+  ].filter(shown);
+  const misses = [];
+  for (const target of targets) {
+    const rect = target.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    if (x < 1 || y < 1 || x > window.innerWidth - 1 || y > window.innerHeight - 1) continue;
+    let clipped = false;
+    let parent = target.parentElement;
     while (parent) {
       const style = getComputedStyle(parent);
       if (style.overflow !== "visible") {
         const clip = parent.getBoundingClientRect();
-        const left = Math.max(rect.left, clip.left);
-        const top = Math.max(rect.top, clip.top);
-        const right = Math.min(rect.right, clip.right);
-        const bottom = Math.min(rect.bottom, clip.bottom);
-        rect = { left, top, right, bottom, width: right - left, height: bottom - top };
+        if (x < clip.left || y < clip.top || x > clip.right || y > clip.bottom) clipped = true;
       }
       parent = parent.parentElement;
     }
-    return { top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left, width: rect.width, height: rect.height };
-  };
-  const targets = [
-    ...document.querySelectorAll(".rt-edit-corner, .rt-map-drawing-tools button, .rt-sheet button, .rt-undo button, .rt-map-hint, .rt-map-message"),
-  ].filter(shown);
-  const toast = [...document.querySelectorAll(".rt-undo")].find(shown) || null;
-  const toastBox = toast ? box(toast) : null;
-  const misses = [];
-  for (const target of targets) {
-    const rect = box(target);
-    if (rect.width < 8 || rect.height < 8) continue;
-    const handle = target.classList.contains("rt-edit-corner");
-    if (handle && toastBox) {
-      const width = Math.min(toastBox.right, rect.right) - Math.max(toastBox.left, rect.left);
-      const height = Math.min(toastBox.bottom, rect.bottom) - Math.max(toastBox.top, rect.top);
-      if (width > 0.5 && height > 0.5) {
-        misses.push({ label: "vertex handle", hit: "toast-overlap" });
-      }
-    }
-    const inset = Math.min(8, rect.width / 4, rect.height / 4);
-    const points = handle
-      ? [[rect.left + rect.width / 2, rect.top + rect.height / 2]]
-      : [
-          [rect.left + rect.width / 2, rect.top + rect.height / 2],
-          [rect.left + inset, rect.top + inset],
-          [rect.right - inset, rect.top + inset],
-          [rect.left + inset, rect.bottom - inset],
-          [rect.right - inset, rect.bottom - inset],
-        ];
-    for (const [x, y] of points) {
-      if (x < 1 || y < 1 || x > window.innerWidth - 1 || y > window.innerHeight - 1) continue;
-      const hit = document.elementFromPoint(x, y);
-      const toastHit = !!(hit && hit.closest && hit.closest(".rt-undo"));
-      const own = !!(target.closest && target.closest(".rt-undo"));
-      const self = hit && (hit === target || target.contains(hit));
-      if (own ? !self : toastHit) {
-        misses.push({
-          label: (target.getAttribute("aria-label") || target.className || target.textContent || "").trim().slice(0, 60),
-          x: Math.round(x), y: Math.round(y),
-          hit: hit ? ((hit.getAttribute("aria-label") || hit.className || hit.textContent || hit.tagName) + "").trim().slice(0, 40) : "none",
-        });
-      }
+    if (clipped) continue;
+    const hit = document.elementFromPoint(x, y);
+    const self = !!(hit && (hit === target || target.contains(hit) || hit.contains(target)));
+    const bothCorners = !!(target.classList.contains("rt-edit-corner") && hit && hit.closest && hit.closest(".rt-edit-corner"));
+    if (!self && !bothCorners) {
+      misses.push({
+        label: (target.getAttribute("aria-label") || target.getAttribute("placeholder") || target.textContent || target.className || "").replace(/\\s+/g, " ").trim().slice(0, 70),
+        hit: hit ? ((hit.getAttribute("aria-label") || hit.className || hit.textContent || hit.tagName) + "").replace(/\\s+/g, " ").trim().slice(0, 50) : "none",
+      });
     }
   }
-  const stack = [...document.querySelectorAll(".rt-sheet, .rt-map-drawing-tools, .rt-map-hint, .rt-map-message")].filter(shown);
+  const toast = [...document.querySelectorAll(".rt-undo")].find(shown) || null;
   const overlap = [];
   if (toast) {
-    const toastBox = box(toast);
+    const toastBox = toast.getBoundingClientRect();
+    const stack = [...document.querySelectorAll(".rt-sheet, .rt-map-drawing-tools, .rt-map-hint, .rt-map-message, .rt-place-search, .rt-map-actions, .rt-edit-corner")].filter(shown);
     for (const node of stack) {
-      const other = box(node);
+      const other = node.getBoundingClientRect();
       const width = Math.min(toastBox.right, other.right) - Math.max(toastBox.left, other.left);
       const height = Math.min(toastBox.bottom, other.bottom) - Math.max(toastBox.top, other.top);
-      if (width > 0.5 && height > 0.5) overlap.push({ name: node.className, width: Math.round(width), height: Math.round(height) });
+      if (width > 0.5 && height > 0.5) overlap.push((node.getAttribute("aria-label") || node.className || "").toString().slice(0, 60));
     }
   }
   return {
@@ -130,10 +114,39 @@ const readLayout = `(() => {
     toastText: toast ? (toast.textContent || "") : "",
     hint: document.querySelector(".rt-map-hint")?.textContent || "",
     message: document.querySelector(".rt-map-message")?.textContent || "",
-    labels: targets.map((node) => (node.getAttribute("aria-label") || node.textContent || node.className || "").replace(/\\s+/g, " ").trim().slice(0, 40)),
-    slot: document.querySelector(".rt-shell")?.getAttribute("data-toast-slot") || "stack",
+    slot: document.querySelector(".rt-shell")?.getAttribute("data-toast-slot") || "",
+    fixed: toast ? getComputedStyle(toast).position : "",
   };
 })()`;
+
+const sampleFrames = `(() => new Promise((resolve) => {
+  const bad = [];
+  const start = performance.now();
+  const tick = () => {
+    const toast = document.querySelector(".rt-undo");
+    if (toast) {
+      const box = toast.getBoundingClientRect();
+      const style = getComputedStyle(toast);
+      if (style.display !== "none" && style.visibility !== "hidden" && box.width > 2) {
+        for (const control of document.querySelectorAll(".rt-sheet button, .rt-map-drawing-tools button, .rt-place-search input, .rt-place-search form button, .rt-map-actions button, .rt-edit-corner")) {
+          const controlStyle = getComputedStyle(control);
+          if (controlStyle.display === "none" || controlStyle.visibility === "hidden") continue;
+          if (control.closest("[inert]")) continue;
+          const rect = control.getBoundingClientRect();
+          if (rect.width < 4 || rect.height < 4) continue;
+          const width = Math.min(box.right, rect.right) - Math.max(box.left, rect.left);
+          const height = Math.min(box.bottom, rect.bottom) - Math.max(box.top, rect.top);
+          if (width > 0.5 && height > 0.5) {
+            bad.push((control.getAttribute("aria-label") || control.textContent || control.className || "").replace(/\\s+/g, " ").trim().slice(0, 40));
+          }
+        }
+      }
+    }
+    if (performance.now() - start < 1000) requestAnimationFrame(tick);
+    else resolve([...new Set(bad)]);
+  };
+  requestAnimationFrame(tick);
+}))()`;
 
 async function waitForServer() {
   const started = Date.now();
@@ -161,143 +174,364 @@ after(async () => {
   }
 });
 
-async function tapMap(page: Page, xRatio: number, yRatio: number) {
-  const box = await page.locator(".leaflet-container").boundingBox();
-  assert.ok(box, "map");
-  const x = box.x + box.width * xRatio;
-  const y = box.y + box.height * yRatio;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.up();
-  await page.waitForTimeout(200);
+async function openPreview(page: Page) {
+  const mutation = process.env.TOAST_STACK_MUTATION || "";
+  const extra = mutation === "fixed"
+    ? ".rt-undo{position:fixed !important;bottom:0 !important;top:auto !important;left:12px !important;right:12px !important;transform:none !important;z-index:800 !important;width:auto !important;min-height:72px !important}"
+    : mutation === "header"
+    ? ".rt-undo{position:fixed !important;top:64px !important;bottom:auto !important;left:12px !important;right:12px !important;transform:none !important;z-index:800 !important;width:auto !important}"
+    : mutation === "hint"
+    ? ".rt-map-hint{pointer-events:auto !important}"
+    : mutation === "z-index"
+    ? ".rt-undo{z-index:80 !important}"
+    : "";
+  await page.addInitScript(() => {
+    localStorage.setItem("raydar.territory.recentReps.v1.demo-manager", JSON.stringify({ v: 1, ids: ["demo-rep-2"] }));
+    navigator.serviceWorker.register = () => Promise.reject(new Error("blocked"));
+  });
+  await page.route("**/sw.js", (route) => route.abort());
+  await page.goto(`${origin}/mobile/territories/preview`, { waitUntil: "domcontentloaded" });
+  await page.getByRole("button", { name: "Maple Street North" }).waitFor();
+  await page.addStyleTag({ content: `.rt-preview-bar{display:none !important}${extra}` });
 }
 
-async function audit(page: Page, where: string) {
-  if (process.env.TOAST_STACK_MUTATION === "z-index") {
-    await page.addStyleTag({ content: ".rt-undo{z-index:80 !important}" });
-  }
-  if (process.env.TOAST_STACK_MUTATION === "anchor") {
-    await page.addStyleTag({ content: ".rt-undo{bottom:calc(0.56 * (100% - 60px) + 12px) !important; top:auto !important}" });
-  }
-  if (process.env.TOAST_STACK_MUTATION === "observer") {
-    await page.addStyleTag({ content: ".rt-undo{bottom:64px !important; top:auto !important}" });
-  }
+async function audit(page: Page, where: string, expectToast = true) {
+  await page.waitForTimeout(240);
   const layout = await page.evaluate(readLayout) as {
     misses: { label: string; hit: string }[];
-    overlap: { name: string }[];
+    overlap: string[];
     handles: number;
     z: string;
     toastText: string;
     hint: string;
     message: string;
-    labels: string[];
     slot: string;
+    fixed: string;
   };
-  assert.notEqual(layout.toastText, "", `${where} toast missing`);
-  assert.notEqual(layout.z, "80", `${where} toast z-index fell back to 80`);
-  assert.ok(Number(layout.z) > 550, `${where} z ${layout.z}`);
-  assert.equal(layout.overlap.length, 0, `${where} slot=${layout.slot} toast overlaps ${JSON.stringify(layout.overlap)}`);
-  assert.equal(layout.misses.length, 0, `${where} slot=${layout.slot} covered ${JSON.stringify(layout.misses)}`);
+  if (expectToast) {
+    assert.notEqual(layout.toastText, "", `${where} toast missing`);
+    assert.notEqual(layout.z, "80", `${where} toast z-index fell back to 80`);
+    assert.equal(layout.slot, "", `${where} header slot returned`);
+    assert.notEqual(layout.fixed, "fixed", `${where} toast is position fixed`);
+  }
+  assert.equal(layout.overlap.length, 0, `${where} toast overlaps ${JSON.stringify(layout.overlap)}`);
+  assert.equal(layout.misses.length, 0, `${where} covered ${JSON.stringify(layout.misses)}`);
   return layout;
 }
 
-async function openPreview(page: Page) {
-  await page.addInitScript(() => {
-    localStorage.setItem("raydar.territory.recentReps.v1.demo-manager", JSON.stringify({ v: 1, ids: ["demo-rep-2"] }));
-  });
-  await page.route("**/sw.js", (route) => route.abort());
-  await page.goto(`${origin}/mobile/territories/preview`, { waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: "Maple Street North" }).waitFor();
-  await page.addStyleTag({ content: ".rt-preview-bar{display:none !important}" });
+async function sample(page: Page, where: string) {
+  const covered = await page.evaluate(sampleFrames) as string[];
+  assert.equal(covered.length, 0, `${where} toast covered controls during the transition: ${JSON.stringify(covered)}`);
 }
 
-test("a toast clears every bottom surface, handle, hint and button", async () => {
+async function press(page: Page, name: string, exact = false) {
+  await page.getByRole("button", { name, exact }).tap();
+}
+
+async function pickRep(page: Page, name: string) {
+  await press(page, "All reps");
+  await page.getByRole("textbox", { name: "Search users" }).fill(name);
+  await page.getByRole("button", { name: `Select ${name}` }).tap();
+}
+
+async function placeShape(page: Page, lat: number, lng: number, zoom: number, count: number) {
+  const points = await page.evaluate(`(() => {
+    const host = document.querySelector(".leaflet-container");
+    const map = host && host.__rtMap;
+    if (!map) return [];
+    map.setView([${lat}, ${lng}], ${zoom}, { animate: false });
+    const rect = host.getBoundingClientRect();
+    const blocks = [...document.querySelectorAll(".rt-undo, .rt-map-drawing-tools, .rt-map-hint, .rt-map-actions, .rt-north")].map((node) => node.getBoundingClientRect());
+    const onMap = (x, y) => {
+      if (x < rect.left + 24 || y < rect.top + 24 || x > rect.right - 24 || y > rect.bottom - 24) return false;
+      if (blocks.some((r) => r.width > 2 && x > r.left - 26 && x < r.right + 26 && y > r.top - 26 && y < r.bottom + 26)) return false;
+      for (const [ox, oy] of [[0, 0], [22, 0], [-22, 0], [0, 22], [0, -22]]) {
+        const hit = document.elementFromPoint(x + ox, y + oy);
+        if (!hit || !host.contains(hit) || (hit.closest && hit.closest(".leaflet-control"))) return false;
+      }
+      return true;
+    };
+    const spots = [];
+    for (let y = rect.top + 36; y < rect.bottom - 36 && spots.length < ${count}; y += 56) {
+      for (let x = rect.left + 36; x < rect.right - 36 && spots.length < ${count}; x += 70) {
+        if (onMap(x, y) && spots.every((spot) => Math.hypot(spot.x - x, spot.y - y) > 50)) spots.push({ x, y });
+      }
+    }
+    return spots;
+  })()`) as { x: number; y: number }[];
+  assert.ok(points.length >= count, `only ${points.length} clear pixels near ${lat},${lng}`);
+  for (const point of points) {
+    await page.mouse.move(point.x, point.y);
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.waitForTimeout(120);
+  }
+}
+
+async function place(page: Page, lat: number, lng: number) {
+  const point = await page.evaluate(`(() => {
+    const host = document.querySelector(".leaflet-container");
+    const map = host && host.__rtMap;
+    if (!map) return null;
+    map.setView([${lat}, ${lng}], Math.max(map.getZoom(), 15), { animate: false });
+    const projected = map.latLngToContainerPoint([${lat}, ${lng}]);
+    const rect = host.getBoundingClientRect();
+    const blocks = [...document.querySelectorAll(".rt-undo, .rt-map-drawing-tools, .rt-map-hint, .rt-map-actions, .rt-north")].map((node) => node.getBoundingClientRect());
+    const onMap = (x, y) => {
+      if (x < rect.left + 24 || y < rect.top + 24 || x > rect.right - 24 || y > rect.bottom - 24) return false;
+      if (blocks.some((r) => r.width > 2 && x > r.left - 24 && x < r.right + 24 && y > r.top - 24 && y < r.bottom + 24)) return false;
+      for (const [ox, oy] of [[0, 0], [22, 0], [-22, 0], [0, 22], [0, -22]]) {
+        const hit = document.elementFromPoint(x + ox, y + oy);
+        if (!hit || !host.contains(hit) || (hit.closest && hit.closest(".rt-edit-corner, .leaflet-control"))) return false;
+      }
+      return true;
+    };
+    const spots = [];
+    for (const dy of [0, 24, -24, 48, -48, 80, -80, 120, -120, 160, -160]) {
+      for (const dx of [0, -36, 36, -72, 72]) {
+        const x = rect.left + projected.x + dx;
+        const y = rect.top + projected.y + dy;
+        if (onMap(x, y)) spots.push({ x, y });
+      }
+    }
+    return spots[0] || null;
+  })()`) as { x: number; y: number } | null;
+  assert.ok(point, `no clear map pixel near ${lat},${lng}`);
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.waitForTimeout(150);
+}
+
+async function redrawBoundary(page: Page) {
+  await press(page, "Redraw boundary");
+  await page.getByRole("button", { name: "Show territory details" }).waitFor();
+  await page.waitForTimeout(250);
+}
+
+async function closeBoundary(page: Page, where: string) {
+  const watching = sample(page, where);
+  await press(page, "Done");
+  await watching;
+  await page.waitForTimeout(250);
+}
+
+async function phoneContext(phone: (typeof phones)[number]) {
   assert.ok(browser);
+  const context = await browser.newContext({ ...phone.device, viewport: phone.viewport, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  await openPreview(page);
+  return { context, page };
+}
+
+test("every territory state keeps the toast, handles, and controls hittable", async () => {
   for (const phone of phones) {
-    const context = await browser.newContext({ ...phone.device, viewport: phone.viewport, hasTouch: true, isMobile: true });
-    const page = await context.newPage();
-    await openPreview(page);
+    const { context, page } = await phoneContext(phone);
     const where = phone.name;
 
-    await page.getByRole("button", { name: "Maple Street North" }).tap();
-    await page.getByRole("button", { name: "Rename" }).tap();
-    const input = page.locator("dialog input");
-    await input.fill("Maple Grove");
-    await page.getByRole("button", { name: "Save name" }).tap();
+    await press(page, "Maple Street North");
+    await press(page, "Rename");
+    await page.locator("dialog input").fill("Maple Grove");
+    await press(page, "Save name");
     await page.locator(".rt-undo").filter({ hasText: "Territory renamed" }).waitFor();
-    await page.waitForTimeout(400);
     await audit(page, `${where} rename`);
 
-    await page.getByRole("button", { name: "Show territory details" }).tap();
-    await page.waitForTimeout(300);
-    await page.getByRole("button", { name: "Maple Grove" }).tap();
-    await page.getByRole("button", { name: "Reassign" }).tap();
-    await page.getByRole("button", { name: "All reps" }).tap();
-    await page.getByRole("textbox", { name: "Search users" }).fill("Jordan Lee");
-    await page.getByRole("button", { name: "Select Jordan Lee" }).tap();
+    await press(page, "Show territory details");
+    await press(page, "New area");
+    await page.getByRole("button", { name: "Rectangle" }).waitFor();
+    const tools = await audit(page, `${where} rectangle`);
+    assert.match(tools.hint, /first corner/);
+    const opening = sample(page, `${where} sheet open`);
+    await press(page, "Show territory details");
+    await opening;
+    await audit(page, `${where} draw sheet open`);
+    const closing = sample(page, `${where} sheet close`);
+    await press(page, "Hide territory details");
+    await closing;
+
+    await press(page, "Corners");
+    const beforeHint = await page.locator(".rt-edit-corner").count();
+    const hint = page.locator(".rt-map-hint");
+    const hintBox = await hint.boundingBox();
+    assert.ok(hintBox, `${where} hint`);
+    await page.mouse.move(hintBox.x + hintBox.width / 2, hintBox.y + hintBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.waitForTimeout(200);
+    assert.ok(await page.locator(".rt-edit-corner").count() > beforeHint, `${where} hint tap placed no corner`);
+    await press(page, "Undo corner");
+
+    await placeShape(page, 43.132, -77.59, 16, 3);
+    const lowDraw = await audit(page, `${where} corners low`, false);
+    assert.ok(lowDraw.handles >= 3, `${where} low handles ${lowDraw.handles}`);
+    await closeBoundary(page, `${where} corners low close`);
+    const low = await audit(page, `${where} corners low closed`, false);
+    assert.ok(low.handles >= 3, `${where} low closed ${low.handles}`);
+    assert.equal(low.message, "", `${where} low overlapped`);
+
+    await redrawBoundary(page);
+    await press(page, "Corners");
+    await placeShape(page, 43.176, -77.6, 16, 3);
+    await audit(page, `${where} corners high`, false);
+    await closeBoundary(page, `${where} corners high close`);
+    const high = await audit(page, `${where} corners high closed`, false);
+    assert.equal(high.message, "", `${where} high overlapped`);
+
+    await redrawBoundary(page);
+    await press(page, "Corners");
+    await placeShape(page, 43.15, -77.45, 14, 3);
+    await audit(page, `${where} corners large`, false);
+    await closeBoundary(page, `${where} corners large close`);
+    const large = await audit(page, `${where} corners large closed`, false);
+    assert.ok(large.handles >= 3, `${where} large handles ${large.handles}`);
+    assert.equal(large.message, "", `${where} large overlapped`);
+
+    await redrawBoundary(page);
+    await press(page, "Rectangle");
+    await place(page, 43.161, -77.612);
+    await place(page, 43.156, -77.606);
+    await page.locator(".rt-map-message").filter({ hasText: "Adjust it" }).waitFor();
+    const overlap = await audit(page, `${where} overlap`, false);
+    assert.match(overlap.message, /Adjust it/);
+
+    await press(page, "Corners");
+    await press(page, "Draw", true);
+    const freehand = await audit(page, `${where} freehand`, false);
+    assert.match(freehand.hint, /Trace the boundary/);
+    for (const [band, lat] of [["low", 43.132], ["high", 43.176], ["large", 43.15]] as const) {
+      const box = await page.evaluate(`(() => {
+        const host = document.querySelector(".leaflet-container");
+        const map = host.__rtMap;
+        map.panTo([${lat}, -77.59], { animate: false });
+        const rect = host.getBoundingClientRect();
+        return { x: rect.left, y: rect.top, w: rect.width, h: rect.height };
+      })()`) as { x: number; y: number; w: number; h: number };
+      const span = band === "large" ? 0.28 : 0.08;
+      await page.mouse.move(box.x + box.w * 0.35, box.y + box.h * (0.5 - span));
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.w * 0.62, box.y + box.h * (0.5 - span), { steps: 4 });
+      await page.mouse.move(box.x + box.w * 0.62, box.y + box.h * (0.5 + span), { steps: 4 });
+      await page.mouse.move(box.x + box.w * 0.35, box.y + box.h * (0.5 + span), { steps: 4 });
+      await page.mouse.up();
+      await page.waitForTimeout(400);
+      const closed = await audit(page, `${where} freehand ${band}`, false);
+      assert.ok(closed.handles >= 2, `${where} freehand ${band} handles ${closed.handles}`);
+      if (band !== "large") {
+        if (await page.getByRole("button", { name: "Redraw boundary" }).count()) await redrawBoundary(page);
+        await press(page, "Draw", true);
+      }
+    }
+
+    const show = page.getByRole("button", { name: "Show territory details" });
+    if (await show.count()) await show.tap();
+    await press(page, "Cancel new territory");
+    await page.getByRole("button", { name: "Maple Grove" }).waitFor();
+
+    await press(page, "Maple Grove");
+    await press(page, "Reassign");
+    await pickRep(page, "Jordan Lee");
     await page.locator(".rt-undo").filter({ hasText: "moved to Jordan" }).waitFor();
-    await page.waitForTimeout(500);
     const folded = await audit(page, `${where} folded`);
-    assert.equal(folded.toastText.includes("Undo"), true, `${where} Undo stays`);
+    assert.match(folded.toastText, /Undo/);
     await page.locator(".rt-undo").getByRole("button", { name: "Undo" }).tap();
     await page.locator(".rt-undo").filter({ hasText: "Moved back" }).waitFor();
-    await page.waitForTimeout(400);
     await audit(page, `${where} moved back`);
-    await page.getByRole("button", { name: "Show territory details" }).tap();
-    await page.waitForTimeout(400);
+
+    await press(page, "Show territory details");
     await audit(page, `${where} open`);
 
-    await page.getByRole("button", { name: "New area" }).tap();
-    await page.getByRole("button", { name: "Rectangle" }).waitFor();
-    await page.waitForTimeout(400);
-    const tools = await audit(page, `${where} rectangle tools`);
-    assert.match(tools.hint, /first corner|opposite corner/);
+    await press(page, "Delete territory");
+    await page.locator(".rt-undo").filter({ hasText: "deleted" }).waitFor();
+    await audit(page, `${where} delete`);
+    await page.locator(".rt-undo").getByRole("button", { name: "Undo" }).tap();
+    await page.getByRole("button", { name: "Show territory details" }).waitFor();
+    await press(page, "Show territory details");
+    await page.getByRole("button", { name: "Maple Grove" }).waitFor();
+    await audit(page, `${where} restored`, false);
 
-    await page.getByRole("button", { name: "Corners" }).tap();
-    const spots = await page.evaluate(`(() => {
-      const map = document.querySelector(".leaflet-container");
-      if (!map) return [];
-      const rect = map.getBoundingClientRect();
-      const spots = [];
-      for (let y = rect.top + 90; y < rect.bottom - 16 && spots.length < 4; y += 28) {
-        for (let x = rect.left + 36; x < rect.right - 36 && spots.length < 4; x += 48) {
-          const hit = document.elementFromPoint(x, y);
-          if (hit && map.contains(hit) && !(hit.closest && hit.closest(".rt-undo, .rt-map-drawing-tools, .leaflet-control, .rt-edit-corner, .rt-map-hint, .rt-sheet"))) {
-            spots.push({ x, y });
-          }
-        }
-      }
-      return spots;
-    })()`) as { x: number; y: number }[];
-    for (const spot of spots) {
-      await page.mouse.move(spot.x, spot.y);
-      await page.mouse.down();
-      await page.mouse.up();
-      await page.waitForTimeout(160);
-    }
-    assert.ok(await page.locator(".rt-edit-corner").count() >= 3, `${where} could not place corners`);
-    const corners = await audit(page, `${where} corners`);
-    assert.ok(corners.handles >= 3, `${where} handles ${corners.handles}`);
+    await page.evaluate("document.querySelectorAll('.rt-preview-bar input')[2].click()");
+    await press(page, "Maple Grove");
+    await press(page, "Reassign");
+    await pickRep(page, "Jordan Lee");
+    await page.getByText("Still saving").waitFor();
+    await press(page, "Cancel");
+    await page.getByRole("button", { name: "Check" }).waitFor();
+    await page.evaluate("document.querySelector('.rt-preview-bar button').click()");
+    await press(page, "Check");
+    await page.locator(".rt-undo").filter({ hasText: "no longer exists" }).waitFor();
+    await audit(page, `${where} 404`);
 
-    await page.getByRole("button", { name: "Done" }).tap();
-    await page.waitForTimeout(900);
-    const closed = await audit(page, `${where} boundary`);
-    assert.ok(closed.handles >= 3, `${where} closed handles ${closed.handles}`);
-    const redraw = page.getByRole("button", { name: "Redraw boundary" });
-    if (await redraw.count()) await redraw.tap();
-    await page.getByRole("button", { name: "Draw", exact: true }).tap();
-    const map = await page.locator(".leaflet-container").boundingBox();
-    assert.ok(map);
-    await page.mouse.move(map.x + map.width * 0.35, map.y + map.height * 0.45);
-    await page.mouse.down();
-    await page.mouse.move(map.x + map.width * 0.55, map.y + map.height * 0.45, { steps: 6 });
-    await page.mouse.move(map.x + map.width * 0.55, map.y + map.height * 0.6, { steps: 6 });
-    await page.mouse.move(map.x + map.width * 0.35, map.y + map.height * 0.6, { steps: 6 });
-    await page.mouse.up();
-    await page.waitForTimeout(1000);
-    const freehand = await audit(page, `${where} freehand`);
-    assert.ok(freehand.handles >= 2, `${where} freehand handles ${freehand.handles}`);
+    await page.evaluate("document.querySelectorAll('.rt-preview-bar input')[2].click()");
+    await page.evaluate("document.querySelectorAll('.rt-preview-bar input')[2].click()");
+    await press(page, "Show territory details");
+    await press(page, "Parkside West");
+    await press(page, "Reassign");
+    await pickRep(page, "Taylor Reed");
+    await page.getByText("Still saving").waitFor();
+    await press(page, "Cancel");
+    await page.evaluate("document.querySelectorAll('.rt-preview-bar button')[1].click()");
+    await press(page, "Check");
+    await page.locator(".rt-undo").filter({ hasText: "moved to Taylor" }).waitFor();
+    await audit(page, `${where} landed`);
 
     await context.close();
+  }
+});
+
+test("a fixed toast, a header slot, stripped padding, an armed hint, and z-index 80 all fail", async () => {
+  const mutations = ["fixed", "header", "padding", "hint", "z-index"] as const;
+  for (const mutation of mutations) {
+    const previous = process.env.TOAST_STACK_MUTATION;
+    process.env.TOAST_STACK_MUTATION = mutation === "padding" ? "" : mutation;
+    const { context, page } = await phoneContext(phones[0]);
+    let failed = "";
+    try {
+      if (mutation === "padding") {
+        await page.waitForFunction("window.L && window.L.Map");
+        await page.evaluate(`(() => {
+          const original = window.L.Map.prototype.fitBounds;
+          window.L.Map.prototype.fitBounds = function (bounds, options) {
+            const next = Object.assign({}, options, { paddingTopLeft: [0, 0], paddingBottomRight: [0, 0], padding: [0, 0] });
+            return original.call(this, bounds, next);
+          };
+        })()`);
+      }
+      await press(page, "Maple Street North");
+      await press(page, "Rename");
+      await page.locator("dialog input").fill("Maple Grove");
+      await press(page, "Save name");
+      await page.locator(".rt-undo").filter({ hasText: "Territory renamed" }).waitFor();
+      if (mutation === "hint") {
+        await press(page, "Show territory details");
+        await press(page, "New area");
+        await press(page, "Corners");
+        const before = await page.locator(".rt-edit-corner").count();
+        const box = await page.locator(".rt-map-hint").boundingBox();
+        assert.ok(box);
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.down();
+        await page.mouse.up();
+        await page.waitForTimeout(250);
+        assert.ok(await page.locator(".rt-edit-corner").count() > before, "hint still places a corner");
+      } else if (mutation === "padding") {
+        await press(page, "Show territory details");
+        await press(page, "New area");
+        await page.getByRole("button", { name: "Corners" }).waitFor();
+        await page.waitForTimeout(300);
+        await press(page, "Corners");
+        await placeShape(page, 43.132, -77.59, 16, 3);
+        await press(page, "Done");
+        await page.waitForTimeout(400);
+        await audit(page, "padding");
+      } else {
+        await audit(page, mutation);
+      }
+    } catch (error) {
+      failed = error instanceof Error ? error.message : String(error);
+    }
+    await context.close();
+    if (previous === undefined) delete process.env.TOAST_STACK_MUTATION;
+    else process.env.TOAST_STACK_MUTATION = previous;
+    assert.match(failed, /toast|covered|hint|z-index|fixed|overlap|slot|handle|corner|Adjust|padding/i, `${mutation} did not fail the audit: ${failed}`);
   }
 });
