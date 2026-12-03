@@ -10,7 +10,7 @@ import PlaceSearch, { type Place } from "../PlaceSearch";
 import TerritorySheet from "../TerritorySheet";
 import { decideBoundary } from "../assignFlow";
 import { cornerCountLabel, rectangleCorners, type DrawingTool } from "../drawing";
-import { cachedOutlines, type TerritoryOutline } from "./outlines";
+import { cachedOutlines, loadSessionOutlines, outlinesForOthers, ownAreaIds, type TerritoryOutline } from "./outlines";
 import { isDeviceOnline } from "@/app/utils/connectivity";
 import type { RequestRecord, RequesterApi } from "./model";
 import { RequestSendError, beginAttempt, clearAttempt, defaultStore, isDefinitive, loadAttempt, requestErrorMessage } from "./requestSend";
@@ -34,7 +34,7 @@ export default function RequestTerritoryScreen({
   api: RequesterApi;
   preview?: boolean;
   backHref?: string;
-  /** Other reps' areas. The live screen leaves this empty until a setter-safe route exists. */
+  /** Preview outlines. The live screen loads GET /api/territory-outlines instead. */
   basemap?: TerritoryOutline[];
 }) {
   const [tool, setTool] = useState<DrawingTool>("rectangle");
@@ -50,7 +50,7 @@ export default function RequestTerritoryScreen({
   const [listError, setListError] = useState("");
   const [selected, setSelected] = useState("");
   const [overlapId, setOverlapId] = useState("");
-  const outlines = basemap.length ? basemap : cachedOutlines(api.uid);
+  const [remote, setRemote] = useState<TerritoryOutline[]>(() => (basemap.length ? [] : cachedOutlines(api.uid)));
   const [place, setPlace] = useState<Place | null>(null);
   // One id per drawn area, saved on the phone BEFORE the request goes out: a retry after a lost reply, a timeout, or
   // closing and reopening this screen reuses it and cannot create a second request.
@@ -89,6 +89,16 @@ export default function RequestTerritoryScreen({
       document.removeEventListener("visibilitychange", again);
     };
   }, [refresh, api, preview]);
+  useEffect(() => {
+    if (preview || basemap.length > 0 || !api.token) return;
+    let live = true;
+    void loadSessionOutlines(api.uid, api.token).then((list) => {
+      if (live) setRemote(list);
+    });
+    return () => {
+      live = false;
+    };
+  }, [api, preview, basemap.length]);
 
   const mapAreas: ManagedTerritory[] = useMemo(
     () =>
@@ -106,6 +116,11 @@ export default function RequestTerritoryScreen({
         })),
     [mine]
   );
+  const outlines = useMemo(() => {
+    if (basemap.length) return basemap;
+    if (!mine && !listError) return [];
+    return outlinesForOthers(remote, ownAreaIds(mine || []));
+  }, [basemap, mine, listError, remote]);
 
   const reference = useMemo(
     () => [
@@ -246,6 +261,9 @@ export default function RequestTerritoryScreen({
             }))}
             onSelect={setSelected}
           />
+          <ul className="rt-owner-names" aria-label="Other territories">
+            {outlines.map((area) => <li key={area.id}>{area.userName}</li>)}
+          </ul>
         </section>
         <TerritorySheet
           collapsed={collapsed || (!complete && tool === "freehand")}

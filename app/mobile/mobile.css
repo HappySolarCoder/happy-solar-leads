@@ -2102,6 +2102,7 @@ button.rm-bloom-row { width:100%; border:0; background:transparent; color:inheri
   .raydar-mobile .rt-request .rt-boundary-summary button { min-height: 44px; }
 }
 .rt-owner-label { background: #fffcf5ee; border: 0; box-shadow: none; color: #304B5E; font-size: 12px; font-weight: 700; padding: 2px 6px; }
+.rt-owner-names { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0; }
 .rt-owner-label::before { display: none; }
 
 /* 14.40: the drawing hint sits below the top control row so Satellite + locate never cover it. */

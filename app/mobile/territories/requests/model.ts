@@ -27,6 +27,8 @@ export type RequesterApi = {
   create(input: { id: string; name: string; note: string; polygon: TerritoryPoint[] }): Promise<void>;
   /** Whose unfinished attempt is remembered on this phone. */
   uid: string;
+  /** Bearer for the same apiFetch path as listMine. Absent on the memory-only preview. */
+  token?: TokenSource;
   listMine(): Promise<RequestRecord[]>;
 };
 export type AdminApi = {
@@ -57,6 +59,7 @@ function asRecord(value: unknown): RequestRecord {
 export function serverRequesterApi(uid: string, token: TokenSource): RequesterApi {
   return {
     uid,
+    token,
     async create(input) {
       await createRequestOnServer(input, { token });
     },
