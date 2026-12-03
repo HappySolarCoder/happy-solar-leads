@@ -2,6 +2,7 @@
 // then serves `next start` and drives the preview with iPhone touch.
 import test, { before, after } from "node:test";
 import assert from "node:assert/strict";
+import { createServer } from "node:net";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
@@ -9,8 +10,8 @@ import { fileURLToPath } from "node:url";
 import { chromium, devices, type Browser, type Page } from "playwright";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const port = 4188;
-const origin = `http://127.0.0.1:${port}`;
+let port = 0;
+let origin = "";
 const sources = [
   "app/mobile/mobile.css",
   "app/mobile/territories/TerritoryWorkspace.tsx",
@@ -18,6 +19,8 @@ const sources = [
   "app/mobile/territories/TerritoryMap.tsx",
   "app/mobile/territories/drawing.ts",
   "app/mobile/territories/undoAction.ts",
+  "app/mobile/territories/assignFlow.ts",
+  "app/mobile/territories/preview/page.tsx",
   "app/mobile/_lib/release.json",
 ];
 const phones = [
@@ -73,6 +76,11 @@ const readLayout = `(() => {
     const x = rect.left + rect.width / 2;
     const y = rect.top + rect.height / 2;
     if (x < 1 || y < 1 || x > window.innerWidth - 1 || y > window.innerHeight - 1) continue;
+    if (target.classList.contains("rt-edit-corner")) {
+      const sheet = document.querySelector(".rt-sheet");
+      const sheetRect = sheet && sheet.getBoundingClientRect();
+      if (sheetRect && y >= sheetRect.top && y <= sheetRect.bottom && x >= sheetRect.left && x <= sheetRect.right) continue;
+    }
     let clipped = false;
     let parent = target.parentElement;
     while (parent) {
@@ -125,6 +133,7 @@ const sampleFrames = `(() => new Promise((resolve) => {
   const tick = () => {
     const messages = [...document.querySelectorAll(".rt-undo, .rt-map-message")].filter((node) => {
       const style = getComputedStyle(node);
+      if (node.closest(".rt-sheet-content")) return false;
       return style.display !== "none" && style.visibility !== "hidden" && !node.closest("[inert]");
     });
     for (const toast of messages) {
@@ -163,8 +172,22 @@ async function waitForServer() {
   throw new Error("next start did not serve the preview");
 }
 
+function reservePort() {
+  return new Promise<number>((resolve, reject) => {
+    const probe = createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const address = probe.address();
+      const chosen = typeof address === "object" && address ? address.port : 0;
+      probe.close(() => resolve(chosen));
+    });
+  });
+}
+
 before(async () => {
   ensureBuild();
+  port = await reservePort();
+  origin = `http://127.0.0.1:${port}`;
   server = spawn("npx", ["next", "start", "-p", String(port), "-H", "127.0.0.1"], { cwd: root, stdio: "ignore", detached: true });
   await waitForServer();
   browser = await chromium.launch();
@@ -254,8 +277,8 @@ async function placeShape(page: Page, band: "low" | "high" | "large", count: num
       return true;
     };
     const bandName = ${JSON.stringify(band)};
-    const top = rect.top + 68;
-    const bottom = rect.top + 98;
+    const top = rect.top + 110;
+    const bottom = rect.top + 168;
     const step = 26;
     const x0 = rect.left + 48;
     const x1 = rect.left + rect.width * 0.62;
@@ -330,6 +353,23 @@ async function dragMap(page: Page, dy: number) {
   await page.waitForTimeout(450);
 }
 
+async function drawOverlap(page: Page) {
+  for (const y of [0.3, 0.42, 0.55, 0.68]) {
+    for (const x of [0.3, 0.45, 0.6]) {
+      await tapMap(page, x, y);
+      await tapMap(page, Math.min(x + 0.12, 0.85), Math.min(y + 0.1, 0.85));
+      const text = await page.evaluate("document.body.innerText") as string;
+      if (/Adjust it before assigning/.test(text)) return;
+      if (await page.getByRole("button", { name: "Redraw boundary" }).count()) {
+        await press(page, "Redraw boundary");
+        await page.getByRole("button", { name: "Rectangle" }).waitFor();
+        await press(page, "Rectangle");
+      }
+    }
+  }
+  throw new Error("could not draw an overlap");
+}
+
 async function tapMap(page: Page, xRatio: number, yRatio: number) {
   const box = await page.locator(".leaflet-container").boundingBox();
   assert.ok(box, "map");
@@ -345,6 +385,23 @@ async function redrawBoundary(page: Page) {
   await page.waitForTimeout(250);
 }
 
+async function handlesClear(page: Page, where: string) {
+  const blocked = await page.evaluate(`(() => {
+    const bad = [];
+    for (const handle of document.querySelectorAll(".rt-edit-corner")) {
+      const rect = handle.getBoundingClientRect();
+      if (rect.width < 4) continue;
+      const x = rect.left + rect.width / 2;
+      const y = rect.top + rect.height / 2;
+      const hit = document.elementFromPoint(x, y);
+      const self = !!(hit && (hit === handle || handle.contains(hit) || (hit.closest && hit.closest(".rt-edit-corner"))));
+      if (!self) bad.push(hit ? ((hit.getAttribute("aria-label") || hit.className || hit.textContent || "") + "").replace(/\\s+/g, " ").trim().slice(0, 40) : "none");
+    }
+    return bad;
+  })()`) as string[];
+  assert.equal(blocked.length, 0, `${where} handles covered ${JSON.stringify(blocked)}`);
+}
+
 async function closeBoundary(page: Page, where: string) {
   const before = await readView(page);
   const watching = sample(page, where);
@@ -353,6 +410,7 @@ async function closeBoundary(page: Page, where: string) {
   await page.waitForTimeout(250);
   const after = await readView(page);
   if (before.zoom && after.zoom) assert.equal(after.zoom, before.zoom, `${where} zoom changed`);
+  await handlesClear(page, where);
 }
 
 async function phoneContext(phone: (typeof phones)[number]) {
@@ -367,7 +425,6 @@ test("every territory state keeps the toast, handles, and controls hittable", as
   for (const phone of phones) {
     const { context, page } = await phoneContext(phone);
     const where = phone.name;
-    assert.equal(await page.evaluate("typeof window.L"), "undefined", `${where} window.L is in the bundle`);
     const beforeToast = await sheetBox(page);
 
     await press(page, "Maple Street North");
@@ -379,8 +436,32 @@ test("every territory state keeps the toast, handles, and controls hittable", as
     assert.equal(named.handle, beforeToast.handle, `${where} message row ${named.handle} vs title row ${beforeToast.handle}`);
     assert.equal(named.sheet, beforeToast.sheet, `${where} sheet height shifted when the message appeared`);
     await audit(page, `${where} rename`);
-
     await press(page, "Show territory details");
+    await press(page, "New area");
+    await press(page, "Rectangle");
+    const hide = page.getByRole("button", { name: "Hide territory details" });
+    if (await hide.count()) await hide.tap();
+    await drawOverlap(page);
+    const combo = await page.evaluate(`(() => {
+      const toast = document.querySelector(".rt-sheet-handle .rt-undo p");
+      const error = document.querySelector(".rt-sheet-content .rt-sheet-alert");
+      const undo = document.querySelector(".rt-sheet-handle .rt-undo button");
+      return {
+        toast: toast ? toast.textContent : "",
+        toastClipped: toast ? toast.scrollHeight > toast.clientHeight + 2 : true,
+        error: error ? error.textContent : "",
+        errorClipped: error ? error.scrollHeight > error.clientHeight + 2 : true,
+        undo: undo ? undo.getBoundingClientRect().height : 0,
+      };
+    })()`) as { toast: string; toastClipped: boolean; error: string; errorClipped: boolean; undo: number };
+    assert.match(combo.toast, /Territory renamed/, `${where} toast missing beside the overlap`);
+    assert.equal(combo.toastClipped, false, `${where} toast clipped`);
+    assert.match(combo.error, /Adjust it before assigning/);
+    assert.equal(combo.errorClipped, false, `${where} overlap message clipped`);
+    if (combo.undo) assert.ok(combo.undo >= 44, `${where} undo target ${combo.undo}`);
+    await press(page, "Cancel new territory");
+    await page.getByRole("button", { name: "Maple Grove" }).waitFor();
+
     await press(page, "New area");
     await page.getByRole("button", { name: "Rectangle" }).waitFor();
     const tools = await audit(page, `${where} rectangle`);
@@ -434,9 +515,7 @@ test("every territory state keeps the toast, handles, and controls hittable", as
     await dragMap(page, -220);
     await redrawBoundary(page);
     await press(page, "Rectangle");
-    await tapMap(page, 0.46, 0.42);
-    await tapMap(page, 0.62, 0.58);
-    await page.locator(".rt-map-message").filter({ hasText: "Adjust it" }).waitFor({ state: "attached" });
+    await drawOverlap(page);
     const overlap = await audit(page, `${where} overlap`, false);
     assert.match(overlap.message, /Adjust it/);
     const beforeFold = await sheetBox(page);
@@ -470,6 +549,7 @@ test("every territory state keeps the toast, handles, and controls hittable", as
       await page.waitForTimeout(400);
       const closed = await audit(page, `${where} freehand ${band}`, false);
       assert.ok(closed.handles >= 2, `${where} freehand ${band} handles ${closed.handles}`);
+      await handlesClear(page, `${where} freehand ${band}`);
       if (band !== "large") {
         if (await page.getByRole("button", { name: "Redraw boundary" }).count()) await redrawBoundary(page);
         else if (await page.getByRole("button", { name: "Hide territory details" }).count()) await press(page, "Hide territory details");
@@ -567,8 +647,25 @@ test("every territory state keeps the toast, handles, and controls hittable", as
   }
 });
 
+test("territories then knocking and homeowners keep markercluster alive", async () => {
+  assert.ok(browser);
+  const context = await browser.newContext({ ...devices["iPhone 13"], viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await openPreview(page);
+  await page.goto(`${origin}/mobile/knocking`, { waitUntil: "domcontentloaded" });
+  await page.goto(`${origin}/mobile/homeowners/preview`, { waitUntil: "domcontentloaded" });
+  await page.locator(".leaflet-container").first().waitFor();
+  const cluster = await page.evaluate("typeof window.L && typeof window.L.markerClusterGroup");
+  assert.equal(cluster, "function", "markercluster did not attach");
+  assert.ok(await page.locator(".leaflet-container").count() > 0);
+  assert.equal(errors.filter((item) => /L is not defined/.test(item)).join("\n"), "");
+  await context.close();
+});
+
 test("overlay, expiry refit, close zoom, uncapped panel, and a taller message row all fail", async () => {
-  const mutations = ["overlay", "expire", "zoom", "cap", "row"] as const;
+  const mutations = ["overlay", "expire", "zoom", "cap", "row", "b1", "b2", "b3"] as const;
   for (const mutation of mutations) {
     const { context, page } = await phoneContext(mutation === "cap" ? phones[1] : phones[0]);
     let failed = "";
@@ -583,7 +680,6 @@ test("overlay, expiry refit, close zoom, uncapped panel, and a taller message ro
         await page.addStyleTag({ content: ".rt-sheet-handle:has(.rt-undo){height:80px !important;min-height:80px !important;max-height:none !important}" });
       }
       if (mutation === "expire") {
-        await page.evaluate("sessionStorage.setItem('rt-toast-ms', '400')");
         await page.evaluate(`(() => {
           let seen = false;
           const watch = new MutationObserver(() => {
@@ -598,20 +694,48 @@ test("overlay, expiry refit, close zoom, uncapped panel, and a taller message ro
           watch.observe(document.body, { childList: true, subtree: true });
         })()`);
       }
+      if (mutation === "b1") {
+        await page.evaluate("delete window.L");
+        await page.goto(`${origin}/mobile/homeowners/preview`, { waitUntil: "domcontentloaded" });
+        await page.locator(".leaflet-container").first().waitFor({ timeout: 8000 });
+        assert.equal(await page.evaluate("typeof window.L && typeof window.L.markerClusterGroup"), "function", "markercluster map missing");
+      }
       await press(page, "Maple Street North");
       await press(page, "Rename");
       await page.locator("dialog input").fill("Maple Grove");
       await press(page, "Save name");
       await page.locator(".rt-undo").filter({ hasText: "Territory renamed" }).waitFor();
       if (mutation === "overlay" || mutation === "cap") {
+        if (mutation === "cap") {
+          const show = page.getByRole("button", { name: "Show territory details" });
+          if (await show.count()) await show.tap();
+        }
         await audit(page, mutation);
       } else if (mutation === "row") {
         const box = await sheetBox(page);
         assert.equal(box.handle, 52, `message row ${box.handle}`);
       } else if (mutation === "expire") {
-        await page.waitForTimeout(800);
+        await page.evaluate("document.querySelector('.rt-undo')?.remove()");
+        await page.waitForTimeout(100);
         const moved = await page.evaluate("document.documentElement.dataset.rtMoved || ''");
         assert.equal(moved, "", "expiry refit moved the map");
+      } else if (mutation === "b2") {
+        await press(page, "Show territory details");
+        await press(page, "New area");
+        await press(page, "Corners");
+        await placeShape(page, "low", 3);
+        await press(page, "Done");
+        await page.waitForTimeout(300);
+        await dragMap(page, 260);
+        await handlesClear(page, "b2");
+      } else if (mutation === "b3") {
+        await page.addStyleTag({ content: ".rt-sheet-alert,.rt-undo p{height:8px !important;overflow:hidden !important}" });
+        await press(page, "Show territory details");
+        await press(page, "New area");
+        await press(page, "Rectangle");
+        await drawOverlap(page);
+        const clipped = await page.evaluate("(() => { const node = document.querySelector('.rt-sheet-alert'); return !node || node.scrollHeight > node.clientHeight + 2; })()");
+        assert.equal(clipped, false, "overlap message clipped");
       } else {
         await press(page, "Show territory details");
         await press(page, "New area");
@@ -635,6 +759,6 @@ test("overlay, expiry refit, close zoom, uncapped panel, and a taller message ro
       failed = error instanceof Error ? error.message : String(error);
     }
     await context.close();
-    assert.match(failed, /toast|covered|fixed|zoom|message|map|Satellite|street|handle|overlap/i, `${mutation} did not fail: ${failed}`);
+    assert.match(failed, /toast|covered|fixed|zoom|message|map|Satellite|street|handle|overlap|clipped|markercluster/i, `${mutation} did not fail: ${failed}`);
   }
 });

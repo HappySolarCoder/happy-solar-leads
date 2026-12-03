@@ -130,6 +130,12 @@ export default function TerritoryPreview() {
       const live = data.current.territories.find((area) => area.id === id);
       if (live) {
         if (live.assignment && live.assignment.done === false) {
+          const landed = members.find((member) => member.id === live.assignment?.targetId);
+          if (landed) {
+            live.userId = landed.id;
+            live.userName = landed.name;
+            live.userColor = landed.color;
+          }
           live.assignment = {
             ...live.assignment,
             done: true,

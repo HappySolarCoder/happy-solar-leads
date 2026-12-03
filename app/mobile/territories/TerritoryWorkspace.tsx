@@ -23,7 +23,7 @@ import {
   type TerritoryReview,
 } from "@/app/utils/territoryManager";
 import PlaceSearch, { type Place } from "./PlaceSearch";
-import { rectangleCorners, type DrawingTool } from "./drawing";
+import { cornerCountLabel, rectangleCorners, type DrawingTool } from "./drawing";
 import PersonPicker from "../_components/PersonPicker";
 import TerritorySheet, { usePhoneSheet } from "./TerritorySheet";
 import MobileDialog from "../_components/MobileDialog";
@@ -462,9 +462,15 @@ export default function TerritoryWorkspace({
     await assignTo(rep, nameTouched ? name : undefined);
   }
   function toastHoldMs() {
-    if (typeof sessionStorage === "undefined") return UNDO_TOAST_MS;
-    const extra = Number(sessionStorage.getItem("rt-toast-ms"));
-    return Number.isFinite(extra) && extra > 0 ? extra : UNDO_TOAST_MS;
+    // The duration override is compiled out of production. next start is production,
+    // so the built bundle never reads this key.
+    if (process.env.NODE_ENV !== "production") {
+      try {
+        const extra = Number(sessionStorage.getItem("rt-toast-ms"));
+        if (Number.isFinite(extra) && extra > 0) return extra;
+      } catch { /* private mode */ }
+    }
+    return UNDO_TOAST_MS;
   }
   function showOutcomeToast(message: string) {
     setNotice("");
@@ -1095,7 +1101,7 @@ export default function TerritoryWorkspace({
             {drawingTool === "rectangle"
               ? points.length ? "Tap opposite corner" : "Tap first corner"
               : drawingTool === "corners"
-              ? `${points.length} corners`
+              ? cornerCountLabel(points.length)
               : "Trace & lift to finish"}
           </span>
           {drawingTool === "corners" && (
@@ -1112,10 +1118,7 @@ export default function TerritoryWorkspace({
       const saving = stillSavingBanner();
       if (saving) return saving;
     }
-    const toast = toastBlock(false);
-    const error = mapError ? <p className="rt-map-message" role="alert">{mapError}</p> : null;
-    if (!toast && !error) return null;
-    return <>{error}{toast}</>;
+    return toastBlock(false);
   }
   function toastBlock(includeSaving = true) {
     if (outcomeToast && !toast) {
@@ -1226,6 +1229,9 @@ export default function TerritoryWorkspace({
               : "Territory details"
           }
         >
+          {phone && mapError ? (
+            <p className="rt-map-message rt-sheet-alert" role="alert">{mapError}</p>
+          ) : null}
           {error && !(mode === "draw" && boundaryComplete) ? (
             <div className="rt-alert" role="alert">
               {error}
@@ -1521,7 +1527,7 @@ export default function TerritoryWorkspace({
                   <div className="rt-boundary-summary">
                     <p>
                       {boundaryComplete
-                        ? `${points.length} corners · Boundary ready`
+                        ? `${cornerCountLabel(points.length)} · Boundary ready`
                         : "Draw your boundary on the full map, then choose a rep."}
                     </p>
                     <button

@@ -8,7 +8,7 @@ import type { ManagedTerritory } from "@/app/utils/territoryManager";
 import { MAX_REQUEST_NAME, MAX_REQUEST_NOTE, validateRequestPolygon } from "@/app/utils/territoryRequests";
 import PlaceSearch, { type Place } from "../PlaceSearch";
 import TerritorySheet from "../TerritorySheet";
-import { rectangleCorners, type DrawingTool } from "../drawing";
+import { cornerCountLabel, rectangleCorners, type DrawingTool } from "../drawing";
 import { isDeviceOnline } from "@/app/utils/connectivity";
 import type { RequestRecord, RequesterApi } from "./model";
 import { RequestSendError, beginAttempt, clearAttempt, defaultStore, isDefinitive, loadAttempt, requestErrorMessage } from "./requestSend";
@@ -230,7 +230,7 @@ export default function RequestTerritoryScreen({
                   {tool === "corners" ? "Undo" : "Clear"}
                 </button>
                 <span aria-live="polite">
-                  {tool === "rectangle" ? (points.length ? "Tap opposite corner" : "Tap first corner") : tool === "corners" ? `${points.length} corners` : "Trace & lift to finish"}
+                  {tool === "rectangle" ? (points.length ? "Tap opposite corner" : "Tap first corner") : tool === "corners" ? cornerCountLabel(points.length) : "Trace & lift to finish"}
                 </span>
                 {tool === "corners" && (
                   <button className="rt-primary" disabled={points.length < 3 || busy} onClick={() => finish(points)}>
@@ -245,7 +245,7 @@ export default function RequestTerritoryScreen({
           {complete ? (
             <div className="rt-request-form">
               <div className="rt-boundary-summary">
-                <p>Boundary ready ({points.length} corners). An admin reviews it before it becomes your territory.</p>
+                <p>Boundary ready ({cornerCountLabel(points.length)}). An admin reviews it before it becomes your territory.</p>
                 <button disabled={busy || locked} onClick={() => redraw()}>
                   Redraw
                 </button>

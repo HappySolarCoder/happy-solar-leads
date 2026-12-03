@@ -463,6 +463,13 @@ test("a cancelled transfer does not lock the rest of the screen", () => {
   });
   assert.equal(confirmed, "saved");
   assert.equal(classifyAreaCheck({
+    ok: true,
+    areaId: "maple",
+    action: "transfer",
+    targetUserId: "jordan",
+    body: { id: "maple", version: "2", archived: false, userId: "taylor", assignment: { targetId: "jordan", done: true } },
+  }), "saved", "a landed target counts even while userId is still the previous owner");
+  assert.equal(classifyAreaCheck({
     ok: false,
     status: 404,
     code: "not_found",

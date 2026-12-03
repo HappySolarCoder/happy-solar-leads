@@ -1689,22 +1689,21 @@
   border-radius: 0 !important;
 }
 
-.rm-dialog > section:has(> .rm-coach-panel),
-.rm-dialog > section:has(> .rm-mobile-filters),
-.rm-dialog > section:has(> .rm-person-picker) {
+.rm-dialog > section.rm-dialog-flush {
   padding: 0;
 }
 /* Keep the X on screen. The sheet used to scroll the whole picker, so a
    focused search field pushed Close above the dialog. */
-.rm-dialog:has(> section > .rm-person-picker) {
+.rm-dialog.rm-dialog-picker {
   overflow: hidden;
   display: flex;
   flex-direction: column;
 }
-.rm-dialog > section:has(> .rm-person-picker) {
+.rm-dialog > section.rm-dialog-fill {
   min-height: 0;
   display: flex;
   flex: 1 1 auto;
+  padding: 0;
 }
 
 .rm-return-reminder { position:absolute; left:12px; right:12px; bottom:86px; z-index:26; max-width:390px; padding:12px; border:1px solid #B3C9D8; border-radius:18px; background:#F4F8FB; color:#304B5E; box-shadow:0 5px 22px #304B5E26; }
@@ -1765,7 +1764,7 @@
 .raydar-mobile .rt-body{display:grid;grid-template-columns:minmax(0,1fr) 390px;flex:1;min-height:0}
 .raydar-mobile .rt-map-section{min-height:0;position:relative}.raydar-mobile .rt-map-wrap,.raydar-mobile .rt-map{width:100%;height:100%;position:relative;background:#ebf1f5}.raydar-mobile .rt-map{z-index:0}.raydar-mobile .rt-drawing .rt-map{cursor:crosshair}
 .raydar-mobile .rt-map-actions{position:absolute;z-index:500;top:12px;right:12px;display:flex;gap:7px}.raydar-mobile .rt-map-actions button{box-shadow:0 3px 12px #304b5e18}
-.raydar-mobile .rt-north{position:absolute;top:116px;left:13px;z-index:400;background:#fffcf5ed;padding:8px;border-radius:9px;font-size:12px;font-weight:750}
+.raydar-mobile .rt-north{position:absolute;top:8px;left:48px;z-index:500;background:#fffcf5ed;padding:4px 8px;border-radius:9px;font-size:12px;font-weight:750;pointer-events:none}
 .raydar-mobile .rt-map-hint,.raydar-mobile .rt-map-message{position:absolute;bottom:26px;left:16px;right:16px;margin:auto;max-width:420px;z-index:450;background:#fffcf5ee;border:1px solid #dce5e9;box-shadow:0 4px 18px #304b5e16;padding:9px 13px;border-radius:12px;font-size:12px;text-align:center;pointer-events:none}
 .raydar-mobile .rt-map-message{bottom:70px}.raydar-mobile .rt-corner{font-size:10px;padding:1px 4px;color:#304b5e;box-shadow:none}
 .raydar-mobile .rt-panel{padding:22px;overflow:auto;border-left:1px solid #dce5e9;padding-bottom:calc(22px + env(safe-area-inset-bottom))}
@@ -1837,14 +1836,16 @@ html[data-native] .raydar-mobile .rt-shell { height: var(--app-height); padding-
 @media(max-width:900px) {
   .raydar-mobile .rt-body { position:relative; display:block; overflow:hidden; }
   .raydar-mobile .rt-map-section { width:100%; height:100%; }
-  .raydar-mobile .rt-sheet { position:relative; z-index:auto; left:auto; right:auto; bottom:auto; height:min(26%, 100%); max-height:calc(100% - var(--rt-map-reserve, 168px)); border-radius:20px 20px 0 0; border:1px solid #B3C9D8; background:#FFFCF5; box-shadow:0 -6px 24px #304b5e20; padding:0; transform:none; transition:none; }
+  .raydar-mobile .rt-sheet { position:relative; z-index:auto; left:auto; right:auto; bottom:auto; height:var(--rt-sheet-open, min(48%, calc(100% - var(--rt-map-reserve, 220px)))); min-height:min(240px, calc(100% - var(--rt-map-reserve, 220px))); max-height:calc(100% - var(--rt-map-reserve, 220px)); border-radius:20px 20px 0 0; border:1px solid #B3C9D8; background:#FFFCF5; box-shadow:0 -6px 24px #304b5e20; padding:0; transform:none; transition:none; }
   .raydar-mobile .rt-shell .rt-sheet-handle { display:flex; align-items:center; flex:none; width:100%; height:var(--rt-sheet-collapsed, 52px); min-height:var(--rt-sheet-collapsed, 52px); max-height:var(--rt-sheet-collapsed, 52px); gap:8px; padding:4px 8px; overflow:hidden; box-sizing:border-box; position:relative; border:0; border-radius:20px 20px 0 0; background:#FFFCF5; touch-action:none; user-select:none; }
   .rt-sheet-grip { position:absolute; top:7px; left:calc(50% - 20px); width:40px; height:4px; border-radius:4px; background:#B3C9D8; }
   .raydar-mobile .rt-sheet-content { padding:8px 16px calc(20px + env(safe-area-inset-bottom)); }
   .raydar-mobile .rt-sheet-content .rt-still { display:none; }
   .raydar-mobile .rt-sheet-content[inert] { visibility:hidden; }
   .rt-map-drawing-tools { bottom:calc(var(--rt-sheet-collapsed, 52px) + 12px + env(safe-area-inset-bottom)); }
-  .raydar-mobile .rt-drawing .rt-map-hint { top:188px; bottom:auto; pointer-events:none; }
+  .raydar-mobile .rt-drawing .rt-map-hint { top:8px; left:96px; right:112px; bottom:auto; pointer-events:none; }
+  .raydar-mobile .rt-sheet-content .rt-map-message,
+  .raydar-mobile .rt-sheet-content .rt-sheet-alert { position:static; left:auto; right:auto; top:auto; bottom:auto; max-width:none; margin:0 0 12px; pointer-events:auto; z-index:auto; }
   .raydar-mobile .rt-drawing .rt-map-message { bottom:218px; }
   .raydar-mobile .rt-map .leaflet-control-attribution { margin-bottom:54px; max-width:100%; }
 }
@@ -1919,7 +1920,7 @@ html[data-native] .raydar-mobile .rt-shell { height: var(--app-height); padding-
 .rm-map-locate { position:absolute; z-index:30; right:12px; bottom:12px; width:48px; height:48px; display:grid; place-items:center; border:1px solid #c6d4dc; border-radius:50%; background:#fffef9; color:#304b5e; box-shadow:0 3px 14px #304b5e26; }
 .rm-map-locate:disabled { color:#8797a1; }
 .rm-map-locate:focus-visible,.rm-field-toolbar button:focus-visible,.rm-toolbar-account:focus-visible { outline:3px solid #f0bc18; outline-offset:3px; }
-.rm-knocking-map:has(.rm-return-reminder) .rm-map-locate { bottom:calc(var(--rm-reminder-height, 180px) + 26px); }
+.rm-knocking-map.has-return-reminder .rm-map-locate { bottom:calc(var(--rm-reminder-height, 180px) + 26px); }
 .rt-edit-corner span { width:16px; height:16px; margin:14px; border:2px solid #304b5e; box-shadow:0 0 0 3px #ffffffaa; }
 @media (min-width:430px) { .rm-toolbar-brand { display:block; } }
 @media (max-width:389px) { .rm-doors-label { display:none; } .rm-field-toolbar { padding:12px 8px; gap:6px; } }
@@ -1981,7 +1982,7 @@ html[data-native] .raydar-mobile .rt-shell { height: var(--app-height); padding-
 /* Raydar 14.32 — territory assign sheet, recents, and undo.
    Appended after the request rules. button.rt-danger is more specific than .rt-danger, so this red wins. */
 @media(max-width:900px) {
-  .raydar-mobile .rt-sheet.rt-sheet-assign { height:min(26%, 100%); max-height:calc(100% - var(--rt-map-reserve, 168px)); }
+  .raydar-mobile .rt-sheet.rt-sheet-assign { height:var(--rt-sheet-open, min(48%, calc(100% - var(--rt-map-reserve, 220px)))); min-height:min(240px, calc(100% - var(--rt-map-reserve, 220px))); max-height:calc(100% - var(--rt-map-reserve, 220px)); }
 }
 @media(max-width:430px) {
   .raydar-mobile .rt-form { grid-template-columns:1fr; }
@@ -2014,7 +2015,7 @@ button.rm-bloom-row { width:100%; border:0; background:transparent; color:inheri
 .rt-sheet-title { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; overflow: hidden; }
 .rt-sheet-toggle { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 0; background: transparent; color: #304B5E; }
 @media (max-width: 900px) {
-  .raydar-mobile { --rt-sheet-collapsed: 52px; --rt-map-reserve: 168px; --rt-sheet-open: min(26%, calc(100% - var(--rt-map-reserve))); }
+  .raydar-mobile { --rt-sheet-collapsed: calc(52px + env(safe-area-inset-bottom, 0px)); --rt-map-reserve: 220px; --rt-sheet-open: min(48%, calc(100% - var(--rt-map-reserve))); }
   .raydar-mobile .rt-shell { position: relative; }
   .raydar-mobile .rt-sheet-motion {
     display: flex;
@@ -2030,13 +2031,10 @@ button.rm-bloom-row { width:100%; border:0; background:transparent; color:inheri
     bottom: 0;
     pointer-events: none;
     transform: translateY(var(--rt-sheet-drag, 0px));
-    transition: transform 180ms ease-out;
+    transition: none;
   }
-  .raydar-mobile .rt-sheet-motion:has(.rt-sheet.is-collapsed) {
-    transform: translateY(calc(var(--rt-sheet-open, min(26%, 100% - var(--rt-map-reserve, 168px))) - var(--rt-sheet-collapsed, 52px) + var(--rt-sheet-drag, 0px)));
-  }
-  .raydar-mobile .rt-sheet-motion:has(.rt-sheet.rt-sheet-assign.is-collapsed) {
-    transform: translateY(calc(var(--rt-sheet-open, min(26%, 100% - var(--rt-map-reserve, 168px))) - var(--rt-sheet-collapsed, 52px) + var(--rt-sheet-drag, 0px)));
+  .raydar-mobile .rt-sheet-motion.is-collapsed {
+    transform: translateY(calc(var(--rt-sheet-open, min(48%, 100% - var(--rt-map-reserve, 220px))) - var(--rt-sheet-collapsed, 52px) + var(--rt-sheet-drag, 0px)));
   }
   .raydar-mobile .rt-sheet-motion .rt-sheet,
   .raydar-mobile .rt-sheet-motion .rt-map-drawing-tools { pointer-events: auto; }
@@ -2072,6 +2070,7 @@ button.rm-bloom-row { width:100%; border:0; background:transparent; color:inheri
   .raydar-mobile .rt-sheet-message > .rt-still { display: flex; flex-direction: row; align-items: center; gap: 8px; }
   .raydar-mobile .rt-sheet-message > .rt-still p { flex: 1; min-width: 0; overflow: hidden; font-size: 13px; margin: 0; }
   .raydar-mobile .rt-sheet-message > .rt-map-message { margin: 0; overflow: hidden; font-size: 12px; line-height: 1.2; }
+  .raydar-mobile .rt-sheet-message > .rt-undo p { margin: 0; font-size: 13px; line-height: 1.15; white-space: normal; }
   .raydar-mobile .rt-sheet-message .rt-undo button,
   .raydar-mobile .rt-sheet-message .rt-undo-button,
   .raydar-mobile .rt-sheet-message .rt-still button { min-height: 44px; height: 44px; }

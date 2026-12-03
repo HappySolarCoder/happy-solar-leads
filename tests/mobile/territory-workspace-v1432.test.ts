@@ -76,6 +76,7 @@ function screen() {
   const areas = [area("maple", "Maple Street North", taylor), area("parkside", "Parkside West", jordan)];
   let hang = true;
   let assignmentPending = false;
+  let landedTarget = "";
   let missing = new Set<string>();
   const sent: Sent[] = [];
   const request = ((body, options) => {
@@ -91,7 +92,7 @@ function screen() {
         archived: false,
         userId: found.userId,
         name: found.name,
-        assignment: { targetId: found.userId, done: !assignmentPending },
+        assignment: { targetId: landedTarget || found.userId, done: !assignmentPending },
       });
     }
     if (!body) {
@@ -148,6 +149,7 @@ function screen() {
     },
     release() { hang = false; },
     holdAssignment() { assignmentPending = true; },
+    landTarget(target: string) { landedTarget = target; },
     settleAssignment() { assignmentPending = false; },
     lose(id: string) { missing.add(id); },
     async unmount() {
@@ -259,6 +261,17 @@ test("Check on an already-landed transfer collapses the sheet and Undo sends", a
   assert.ok(undo);
   assert.equal(undo.kind, "transfer");
   assert.equal(undo.userId, "taylor");
+  await ui.unmount();
+});
+
+test("Check shows the Undo toast when the assignment target landed and userId is still the previous rep", async () => {
+  const ui = screen();
+  await ui.mount();
+  await holdMaple();
+  ui.landTarget("jordan");
+  await click("Check");
+  await waitFor("Maple Street North moved to Jordan Lee");
+  assert.ok(buttonNamed("Undo"));
   await ui.unmount();
 });
 

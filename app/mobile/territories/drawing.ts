@@ -1,6 +1,36 @@
 import type { TerritoryPoint } from "@/app/types/territory";
 export type DrawingTool = "rectangle" | "corners" | "freehand";
 
+/** How far to slide vertex points so every handle sits inside the visible map. Positive is down/right. */
+export function clearHandleShift(
+  spots: { x: number; y: number }[],
+  view: { top: number; bottom: number; left: number; right: number },
+  handle = 22,
+): { x: number; y: number } {
+  if (!spots.length || view.bottom <= view.top || view.right <= view.left) return { x: 0, y: 0 };
+  const minX = Math.min(...spots.map((spot) => spot.x));
+  const maxX = Math.max(...spots.map((spot) => spot.x));
+  const minY = Math.min(...spots.map((spot) => spot.y));
+  const maxY = Math.max(...spots.map((spot) => spot.y));
+  const wide = maxX - minX + handle * 2;
+  const tall = maxY - minY + handle * 2;
+  if (wide <= view.right - view.left && tall <= view.bottom - view.top) {
+    let x = 0;
+    let y = 0;
+    if (minY - handle < view.top) y = view.top + handle - minY;
+    if (maxY + handle + y > view.bottom) y = view.bottom - handle - maxY;
+    if (minX - handle < view.left) x = view.left + handle - minX;
+    if (maxX + handle + x > view.right) x = view.right - handle - maxX;
+    return { x, y };
+  }
+  return {
+    x: (view.left + view.right) / 2 - (minX + maxX) / 2,
+    y: (view.top + view.bottom) / 2 - (minY + maxY) / 2,
+  };
+}
+export function cornerCountLabel(count: number) {
+  return `${count} ${count === 1 ? "corner" : "corners"}`;
+}
 export function drawingHint(tool: DrawingTool, count: number, pan: boolean) {
   if (tool === "freehand") {
     return pan ? "Drag or pinch to position the map" : "Trace the boundary • lift to finish";
@@ -10,7 +40,7 @@ export function drawingHint(tool: DrawingTool, count: number, pan: boolean) {
     if (count === 4) return "4 corners • rectangle ready";
     return "Tap the first corner of your rectangle";
   }
-  return `Tap each corner • ${count} corners`;
+  return `Tap each corner • ${cornerCountLabel(count)}`;
 }
 export function rectangleCorners(
   a: TerritoryPoint,

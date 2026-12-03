@@ -28,6 +28,12 @@ export default function ReturnVisitReminder({ leads, userId, position, onLead, p
   }, [previewNow]);
   const candidates = useMemo(() => nearbyReturns(leads, userId, position, now), [leads, userId, position, now]);
   const visit = candidates.find(item => !(hidden[item.key] > now.getTime()));
+  useEffect(() => {
+    const parent = document.querySelector(".rm-knocking-map");
+    if (!visit || !(parent instanceof HTMLElement)) return;
+    parent.classList.add("has-return-reminder");
+    return () => parent.classList.remove("has-return-reminder");
+  }, [visit]);
   if (!visit) return null;
   function hide(minutes: number) {
     if (!visit) return;

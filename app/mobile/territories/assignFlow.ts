@@ -189,8 +189,9 @@ export function classifyAreaCheck(input: {
   if (!area.found || area.archived) return input.action === "delete" ? "saved" : "missing";
   if (input.action === "delete") return "retry";
   if (input.action === "transfer") {
-    const owner = area.userId || area.targetId;
-    if (input.targetUserId && owner === input.targetUserId) return "saved";
+    // A landed assignment can still report the previous owner in userId while
+    // assignment.targetId is already the new rep. Either match means it saved.
+    if (input.targetUserId && (area.userId === input.targetUserId || area.targetId === input.targetUserId)) return "saved";
     return "retry";
   }
   if (input.name && area.name === input.name) return "saved";

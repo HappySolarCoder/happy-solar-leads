@@ -65,7 +65,7 @@ export default function TerritorySheet({
     motion.current?.style.removeProperty("--rt-sheet-drag");
   }
   return (
-    <div ref={motion} className="rt-sheet-motion">
+    <div ref={motion} className={`rt-sheet-motion${hidden ? " is-collapsed" : ""}${className.includes("rt-sheet-assign") ? " is-assign" : ""}`}>
       {compact ? lead : null}
     <section
       ref={panel}

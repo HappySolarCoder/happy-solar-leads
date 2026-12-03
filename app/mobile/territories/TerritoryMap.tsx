@@ -2,11 +2,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-if (process.env.NODE_ENV !== "test") delete (globalThis as unknown as Record<string, unknown>).L;
 import { Crosshair, Layers } from "lucide-react";
 import { getLocation } from "@/app/utils/geolocation";
 import type { Place } from "./PlaceSearch";
-import { cleanFingerTrace, drawingHint, type DrawingTool } from "./drawing";
+import { cleanFingerTrace, clearHandleShift, drawingHint, type DrawingTool } from "./drawing";
+
+function brandPaint(token: string, fallback: string) {
+  const theme = document.querySelector(".raydar-mobile");
+  const value = theme ? getComputedStyle(theme).getPropertyValue(token).trim() : "";
+  return value || fallback;
+}
 import type { TerritoryPoint } from "@/app/types/territory";
 import type {
   ManagedTerritory,
@@ -289,7 +294,8 @@ export default function TerritoryMap(props: Props) {
       const polygon = L.polygon(
         t.polygon.map((p) => [p.lat, p.lng]),
         {
-          color: t.id === props.overlapId ? "#B3261E" : t.userColor,
+          color: t.id === props.overlapId ? brandPaint("--rm-accent", "#F0BC18") : t.userColor,
+          fillColor: t.id === props.overlapId ? brandPaint("--rm-primary", "#476E88") : undefined,
           weight: t.id === props.selectedId || t.id === props.overlapId ? 4 : 2,
           fillOpacity: t.id === props.overlapId ? 0.28 : t.id === props.selectedId ? 0.2 : 0.07,
           bubblingMouseEvents: false,
@@ -384,47 +390,33 @@ export default function TerritoryMap(props: Props) {
     const pts = propsRef.current.points;
     if (!m || pts.length < 3 || handsOff.current) return;
     const box = m.getContainer().getBoundingClientRect();
+    const handle = 22;
+    const margin = 16;
+    const spots = pts.map((point) => m.latLngToContainerPoint([point.lat, point.lng]));
+    let top = margin + handle;
+    let bottom = box.height - margin - handle;
+    let left = margin + handle;
+    let right = box.width - margin - handle;
+    for (const selector of [".leaflet-control-zoom", ".rt-map-actions", ".rt-north"]) {
+      const node = document.querySelector(selector);
+      if (!(node instanceof HTMLElement)) continue;
+      const rect = node.getBoundingClientRect();
+      const nodeTop = rect.top - box.top;
+      const nodeBottom = rect.bottom - box.top;
+      const nodeLeft = rect.left - box.left;
+      const nodeRight = rect.right - box.left;
+      if (nodeBottom > 0 && nodeTop < box.height / 2) top = Math.max(top, nodeBottom + margin + handle);
+      if (nodeRight > 0 && nodeLeft < box.width / 2) left = Math.max(left, nodeRight + margin);
+      if (nodeLeft > box.width / 2) right = Math.min(right, nodeLeft - margin);
+    }
     const shell = document.querySelector(".rt-shell");
     const sheet = document.querySelector(".rt-sheet");
-    if (!(shell instanceof HTMLElement) || !(sheet instanceof HTMLElement)) return;
-    const shellRect = shell.getBoundingClientRect();
-    const openTop = shellRect.bottom - sheet.offsetHeight;
-    const pad = 22;
-    const spots = pts.map((point) => {
-      const at = m.latLngToContainerPoint([point.lat, point.lng]);
-      return { x: box.left + at.x, y: box.top + at.y };
-    });
-    const blocks = [".leaflet-control-zoom", ".rt-map-actions", ".rt-header"]
-      .map((selector) => document.querySelector(selector))
-      .filter((node): node is HTMLElement => node instanceof HTMLElement)
-      .map((node) => node.getBoundingClientRect());
-    const hits = (x: number, y: number, rect: { left: number; top: number; right: number; bottom: number }) =>
-      x + pad > rect.left && x - pad < rect.right && y + pad > rect.top && y - pad < rect.bottom;
-    const sheetRect = { left: shellRect.left, top: openTop, right: shellRect.right, bottom: shellRect.bottom };
-    if (!spots.some((spot) => hits(spot.x, spot.y, sheetRect) || blocks.some((rect) => hits(spot.x, spot.y, rect)))) return;
-    let limitTop = box.top + pad + 8;
-    for (const rect of blocks) {
-      if (rect.bottom > box.top && rect.top < box.bottom) limitTop = Math.max(limitTop, rect.bottom + pad + 8);
+    if (shell instanceof HTMLElement && sheet instanceof HTMLElement) {
+      const openTop = shell.getBoundingClientRect().bottom - sheet.offsetHeight - box.top;
+      if (openTop > 0) bottom = Math.min(bottom, openTop - margin - handle);
     }
-    const limitBottom = openTop - pad - 8;
-    if (limitBottom - limitTop < 8) return;
-    const minX = Math.min(...spots.map((spot) => spot.x));
-    const maxX = Math.max(...spots.map((spot) => spot.x));
-    const minY = Math.min(...spots.map((spot) => spot.y));
-    const maxY = Math.max(...spots.map((spot) => spot.y));
-    const halfW = (maxX - minX) / 2 + pad;
-    const halfH = (maxY - minY) / 2 + pad;
-    const midX = box.left + box.width / 2;
-    const midY = (limitTop + limitBottom) / 2;
-    let targetX = midX;
-    let targetY = midY;
-    if (halfW * 2 <= box.width - 16) {
-      targetX = Math.min(box.right - 8 - halfW, Math.max(box.left + 8 + halfW, midX));
-    }
-    if (halfH * 2 <= limitBottom - limitTop) {
-      targetY = Math.min(limitBottom - halfH, Math.max(limitTop + halfH, midY));
-    }
-    m.panBy(L.point((minX + maxX) / 2 - targetX, (minY + maxY) / 2 - targetY), { animate: false });
+    const shift = clearHandleShift(spots, { top, bottom, left, right }, handle);
+    if (shift.x !== 0 || shift.y !== 0) m.panBy(L.point(-shift.x, -shift.y), { animate: false });
   }
   async function locate() {
     setMessage("Finding your location…");
