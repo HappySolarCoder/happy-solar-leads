@@ -2,6 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+if (process.env.NODE_ENV !== "test") delete (globalThis as unknown as Record<string, unknown>).L;
 import { Crosshair, Layers } from "lucide-react";
 import { getLocation } from "@/app/utils/geolocation";
 import type { Place } from "./PlaceSearch";
@@ -29,10 +30,8 @@ type Props = {
   /** Territory the new boundary overlaps. Drawn so the conflict is visible before the form opens. */
   overlapId?: string;
   mapMessage?: string;
-  /** Phone stack renders the hint and the overlap message. */
-  dockChrome?: boolean;
-  /** Changes when the bottom stack changes. Point placement does not. */
-  fitSignal?: string;
+  /** True after the rep closes a boundary. One pan, then no automatic moves. */
+  boundaryClosed?: boolean;
   onPanChange?: (pan: boolean) => void;
   onStatus?: (message: string) => void;
 };
@@ -51,8 +50,8 @@ export default function TerritoryMap(props: Props) {
   const [panMode, setPanMode] = useState(false);
   const firstFit = useRef(false),
     selectedFit = useRef("");
-  const placing = useRef(false);
-  const pendingFit = useRef(false);
+  const didPan = useRef(false);
+  const handsOff = useRef(false);
   const inset = props.bottomInset || 0;
   function fitOptions(maxZoom: number, base = 24): L.FitBoundsOptions {
     return {
@@ -70,9 +69,6 @@ export default function TerritoryMap(props: Props) {
       attributionControl: true,
     }).setView([43.1566, -77.6088], 13);
     map.current = m;
-    const host = window as Window & { L?: typeof L };
-    host.L = L;
-    (root.current as HTMLDivElement & { __rtMap?: L.Map }).__rtMap = m;
     L.control.zoom({ position: "topleft" }).addTo(m);
     base.current = L.layerGroup().addTo(m);
     overlays.current = L.layerGroup().addTo(m);
@@ -127,6 +123,11 @@ export default function TerritoryMap(props: Props) {
     container.addEventListener("pointercancel", pointerEnd, true);
     const observer = new ResizeObserver(() => m.invalidateSize());
     observer.observe(root.current);
+    const noteUserMove = () => {
+      if (didPan.current) handsOff.current = true;
+    };
+    m.on("dragstart", noteUserMove);
+    m.on("zoomstart", noteUserMove);
     return () => {
       observer.disconnect();
       container.removeEventListener("pointerdown", pointerDown, true);
@@ -368,82 +369,62 @@ export default function TerritoryMap(props: Props) {
   useEffect(() => {
     propsRef.current.onStatus?.(message);
   }, [message]);
-  useEffect(() => {
-    const node = root.current;
-    if (!node) return;
-    const down = () => { placing.current = true; };
-    const up = () => {
-      placing.current = false;
-      if (pendingFit.current) {
-        pendingFit.current = false;
-        fitDrawn();
-      }
-    };
-    node.addEventListener("pointerdown", down, true);
-    node.addEventListener("pointerup", up, true);
-    node.addEventListener("pointercancel", up, true);
-    return () => {
-      node.removeEventListener("pointerdown", down, true);
-      node.removeEventListener("pointerup", up, true);
-      node.removeEventListener("pointercancel", up, true);
-    };
-  }, []);
   useLayoutEffect(() => {
-    fitDrawn();
-  }, [props.fitSignal]);
-  useEffect(() => {
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => fitDrawn());
-    for (const node of document.querySelectorAll(".rt-header, .rt-map-actions, .rt-sheet-motion, .rt-sheet")) {
-      if (node instanceof HTMLElement) observer.observe(node);
-    }
-    return () => observer.disconnect();
-  }, [props.fitSignal]);
-  function targetPads() {
-    const header = document.querySelector(".rt-header");
-    const actions = document.querySelector(".rt-map-actions");
-    const headerH = header instanceof HTMLElement ? Math.ceil(header.offsetHeight) : 0;
-    const actionsH = actions instanceof HTMLElement ? Math.ceil(actions.offsetHeight) : 0;
-    const motion = document.querySelector(".rt-sheet-motion");
-    const sheet = motion?.querySelector(".rt-sheet");
-    let lead = 0;
-    if (motion) {
-      for (const node of motion.children) {
-        if (!(node instanceof HTMLElement) || node.classList.contains("rt-sheet")) continue;
-        if (getComputedStyle(node).display === "none") continue;
-        lead += node.offsetHeight + 12;
-      }
-    }
-    const collapsed = sheet instanceof HTMLElement && sheet.classList.contains("is-collapsed");
-    const sheetH = sheet instanceof HTMLElement ? (collapsed ? 52 : sheet.offsetHeight) : 0;
-    // The vertex icon is 44px, anchored on the coordinate, so 22px of the handle
-    // sits past the fitted point. Keep that disc out of the stack and the top controls.
-    const handleReach = 22;
-    return { top: headerH + actionsH + 12 + handleReach, bottom: lead + sheetH + 12 + handleReach };
-  }
-  function fitDrawn() {
-    const m = map.current;
-    const pts = propsRef.current.points;
-    if (!m || pts.length < 3) return;
-    if (placing.current) {
-      pendingFit.current = true;
+    if (!props.boundaryClosed) {
+      didPan.current = false;
+      handsOff.current = false;
       return;
     }
-    let { top, bottom } = targetPads();
-    const room = Math.max(180, m.getSize().y - 24);
-    if (top + bottom > room) {
-      const scale = room / (top + bottom);
-      top = Math.floor(top * scale);
-      bottom = Math.floor(bottom * scale);
+    if (didPan.current || handsOff.current) return;
+    didPan.current = true;
+    panClosedBoundary();
+  }, [props.boundaryClosed]);
+  function panClosedBoundary() {
+    const m = map.current;
+    const pts = propsRef.current.points;
+    if (!m || pts.length < 3 || handsOff.current) return;
+    const box = m.getContainer().getBoundingClientRect();
+    const shell = document.querySelector(".rt-shell");
+    const sheet = document.querySelector(".rt-sheet");
+    if (!(shell instanceof HTMLElement) || !(sheet instanceof HTMLElement)) return;
+    const shellRect = shell.getBoundingClientRect();
+    const openTop = shellRect.bottom - sheet.offsetHeight;
+    const pad = 22;
+    const spots = pts.map((point) => {
+      const at = m.latLngToContainerPoint([point.lat, point.lng]);
+      return { x: box.left + at.x, y: box.top + at.y };
+    });
+    const blocks = [".leaflet-control-zoom", ".rt-map-actions", ".rt-header"]
+      .map((selector) => document.querySelector(selector))
+      .filter((node): node is HTMLElement => node instanceof HTMLElement)
+      .map((node) => node.getBoundingClientRect());
+    const hits = (x: number, y: number, rect: { left: number; top: number; right: number; bottom: number }) =>
+      x + pad > rect.left && x - pad < rect.right && y + pad > rect.top && y - pad < rect.bottom;
+    const sheetRect = { left: shellRect.left, top: openTop, right: shellRect.right, bottom: shellRect.bottom };
+    if (!spots.some((spot) => hits(spot.x, spot.y, sheetRect) || blocks.some((rect) => hits(spot.x, spot.y, rect)))) return;
+    let limitTop = box.top + pad + 8;
+    for (const rect of blocks) {
+      if (rect.bottom > box.top && rect.top < box.bottom) limitTop = Math.max(limitTop, rect.bottom + pad + 8);
     }
-    try {
-      m.fitBounds(L.latLngBounds(pts.map((p) => [p.lat, p.lng] as [number, number])), {
-        paddingTopLeft: [12, top],
-        paddingBottomRight: [12, bottom],
-        animate: false,
-        maxZoom: 17,
-      });
-    } catch { /* The map is not laid out yet. */ }
+    const limitBottom = openTop - pad - 8;
+    if (limitBottom - limitTop < 8) return;
+    const minX = Math.min(...spots.map((spot) => spot.x));
+    const maxX = Math.max(...spots.map((spot) => spot.x));
+    const minY = Math.min(...spots.map((spot) => spot.y));
+    const maxY = Math.max(...spots.map((spot) => spot.y));
+    const halfW = (maxX - minX) / 2 + pad;
+    const halfH = (maxY - minY) / 2 + pad;
+    const midX = box.left + box.width / 2;
+    const midY = (limitTop + limitBottom) / 2;
+    let targetX = midX;
+    let targetY = midY;
+    if (halfW * 2 <= box.width - 16) {
+      targetX = Math.min(box.right - 8 - halfW, Math.max(box.left + 8 + halfW, midX));
+    }
+    if (halfH * 2 <= limitBottom - limitTop) {
+      targetY = Math.min(limitBottom - halfH, Math.max(limitTop + halfH, midY));
+    }
+    m.panBy(L.point((minX + maxX) / 2 - targetX, (minY + maxY) / 2 - targetY), { animate: false });
   }
   async function locate() {
     setMessage("Finding your location…");
@@ -486,14 +467,14 @@ export default function TerritoryMap(props: Props) {
           {panMode ? "Resume drawing" : "Move map"}
         </button>
       )}
-      {props.drawing && !props.dockChrome && (
+      {props.drawing && (
         <p className="rt-map-hint">{drawingHint(props.drawingTool, props.points.length, panMode)}</p>
       )}
-      {!props.dockChrome && (props.mapMessage ? (
+      {props.mapMessage ? (
         <p className="rt-map-message" role="alert">{props.mapMessage}</p>
       ) : message ? (
         <p className="rt-map-message" role="status">{message}</p>
-      ) : null)}
+      ) : null}
     </div>
   );
 }

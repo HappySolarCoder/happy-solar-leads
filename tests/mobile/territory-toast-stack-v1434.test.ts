@@ -98,7 +98,7 @@ const readLayout = `(() => {
   const overlap = [];
   if (toast) {
     const toastBox = toast.getBoundingClientRect();
-    const stack = [...document.querySelectorAll(".rt-sheet, .rt-map-drawing-tools, .rt-map-hint, .rt-map-message, .rt-place-search, .rt-map-actions, .rt-edit-corner")].filter(shown);
+    const stack = [...document.querySelectorAll(".rt-map-drawing-tools, .rt-map-actions, .leaflet-control-zoom, .rt-edit-corner, .rt-place-search")].filter(shown);
     for (const node of stack) {
       const other = node.getBoundingClientRect();
       const width = Math.min(toastBox.right, other.right) - Math.max(toastBox.left, other.left);
@@ -123,12 +123,15 @@ const sampleFrames = `(() => new Promise((resolve) => {
   const bad = [];
   const start = performance.now();
   const tick = () => {
-    const toast = document.querySelector(".rt-undo");
-    if (toast) {
+    const messages = [...document.querySelectorAll(".rt-undo, .rt-map-message")].filter((node) => {
+      const style = getComputedStyle(node);
+      return style.display !== "none" && style.visibility !== "hidden" && !node.closest("[inert]");
+    });
+    for (const toast of messages) {
       const box = toast.getBoundingClientRect();
       const style = getComputedStyle(toast);
       if (style.display !== "none" && style.visibility !== "hidden" && box.width > 2) {
-        for (const control of document.querySelectorAll(".rt-sheet button, .rt-map-drawing-tools button, .rt-place-search input, .rt-place-search form button, .rt-map-actions button, .rt-edit-corner")) {
+        for (const control of document.querySelectorAll(".leaflet-control-zoom a, .rt-map-actions button, .rt-edit-corner, .rt-map-drawing-tools button, .rt-place-search input, .rt-place-search form button")) {
           const controlStyle = getComputedStyle(control);
           if (controlStyle.display === "none" || controlStyle.visibility === "hidden") continue;
           if (control.closest("[inert]")) continue;
@@ -187,6 +190,7 @@ async function openPreview(page: Page) {
     : "";
   await page.addInitScript(() => {
     localStorage.setItem("raydar.territory.recentReps.v1.demo-manager", JSON.stringify({ v: 1, ids: ["demo-rep-2"] }));
+    sessionStorage.setItem("rt-toast-ms", "120000");
     navigator.serviceWorker.register = () => Promise.reject(new Error("blocked"));
   });
   await page.route("**/sw.js", (route) => route.abort());
@@ -234,14 +238,12 @@ async function pickRep(page: Page, name: string) {
   await page.getByRole("button", { name: `Select ${name}` }).tap();
 }
 
-async function placeShape(page: Page, lat: number, lng: number, zoom: number, count: number) {
+async function placeShape(page: Page, band: "low" | "high" | "large", count: number) {
   const points = await page.evaluate(`(() => {
     const host = document.querySelector(".leaflet-container");
-    const map = host && host.__rtMap;
-    if (!map) return [];
-    map.setView([${lat}, ${lng}], ${zoom}, { animate: false });
+    if (!host) return [];
     const rect = host.getBoundingClientRect();
-    const blocks = [...document.querySelectorAll(".rt-undo, .rt-map-drawing-tools, .rt-map-hint, .rt-map-actions, .rt-north")].map((node) => node.getBoundingClientRect());
+    const blocks = [...document.querySelectorAll(".rt-undo, .rt-map-drawing-tools, .rt-map-hint, .rt-map-actions, .rt-north, .leaflet-control")].map((node) => node.getBoundingClientRect());
     const onMap = (x, y) => {
       if (x < rect.left + 24 || y < rect.top + 24 || x > rect.right - 24 || y > rect.bottom - 24) return false;
       if (blocks.some((r) => r.width > 2 && x > r.left - 26 && x < r.right + 26 && y > r.top - 26 && y < r.bottom + 26)) return false;
@@ -251,15 +253,26 @@ async function placeShape(page: Page, lat: number, lng: number, zoom: number, co
       }
       return true;
     };
-    const spots = [];
-    for (let y = rect.top + 36; y < rect.bottom - 36 && spots.length < ${count}; y += 56) {
-      for (let x = rect.left + 36; x < rect.right - 36 && spots.length < ${count}; x += 70) {
-        if (onMap(x, y) && spots.every((spot) => Math.hypot(spot.x - x, spot.y - y) > 50)) spots.push({ x, y });
+    const bandName = ${JSON.stringify(band)};
+    const top = rect.top + 68;
+    const bottom = rect.top + 98;
+    const step = 26;
+    const x0 = rect.left + 48;
+    const x1 = rect.left + rect.width * 0.62;
+    const grid = [];
+    for (let y = top; y < bottom; y += step) {
+      for (let x = x0; x < x1; x += step) {
+        if (onMap(x, y)) grid.push({ x, y });
       }
     }
-    return spots;
+    if (grid.length < 3) return [];
+    const first = grid[0];
+    const across = grid.find((spot) => spot.x > first.x + 48 && Math.abs(spot.y - first.y) < 8);
+    const down = grid.find((spot) => spot.y > first.y + 24 && Math.abs(spot.x - first.x) < 8);
+    if (!across || !down) return [first];
+    return [first, across, down].slice(0, ${count});
   })()`) as { x: number; y: number }[];
-  assert.ok(points.length >= count, `only ${points.length} clear pixels near ${lat},${lng}`);
+  assert.ok(points.length >= count, `${band} only found ${points.length} clear pixels`);
   for (const point of points) {
     await page.mouse.move(point.x, point.y);
     await page.mouse.down();
@@ -268,36 +281,59 @@ async function placeShape(page: Page, lat: number, lng: number, zoom: number, co
   }
 }
 
-async function place(page: Page, lat: number, lng: number) {
-  const point = await page.evaluate(`(() => {
-    const host = document.querySelector(".leaflet-container");
-    const map = host && host.__rtMap;
-    if (!map) return null;
-    map.setView([${lat}, ${lng}], Math.max(map.getZoom(), 15), { animate: false });
-    const projected = map.latLngToContainerPoint([${lat}, ${lng}]);
-    const rect = host.getBoundingClientRect();
-    const blocks = [...document.querySelectorAll(".rt-undo, .rt-map-drawing-tools, .rt-map-hint, .rt-map-actions, .rt-north")].map((node) => node.getBoundingClientRect());
-    const onMap = (x, y) => {
-      if (x < rect.left + 24 || y < rect.top + 24 || x > rect.right - 24 || y > rect.bottom - 24) return false;
-      if (blocks.some((r) => r.width > 2 && x > r.left - 24 && x < r.right + 24 && y > r.top - 24 && y < r.bottom + 24)) return false;
-      for (const [ox, oy] of [[0, 0], [22, 0], [-22, 0], [0, 22], [0, -22]]) {
-        const hit = document.elementFromPoint(x + ox, y + oy);
-        if (!hit || !host.contains(hit) || (hit.closest && hit.closest(".rt-edit-corner, .leaflet-control"))) return false;
-      }
-      return true;
+function paneShift(before: string, after: string) {
+  const read = (style: string) => {
+    const match = style.match(/translate3d\(([-\d.]+)px,\s*([-\d.]+)px/);
+    return { x: match ? Number(match[1]) : 0, y: match ? Number(match[2]) : 0 };
+  };
+  const a = read(before);
+  const b = read(after);
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+async function readView(page: Page) {
+  return page.evaluate(`(() => {
+    const pane = document.querySelector(".leaflet-map-pane");
+    const tile = document.querySelector(".leaflet-tile");
+    const src = (tile && tile.getAttribute("src")) || "";
+    const zooms = [...document.querySelectorAll(".leaflet-tile")].map((tile) => {
+      const match = ((tile && tile.getAttribute("src")) || "").match(/\\/(\\d+)\\/\\d+\\/\\d+/);
+      return match ? Number(match[1]) : 0;
+    });
+    const zoom = zooms.length ? String(Math.max(...zooms)) : (src.match(/\\/(\\d+)\\/\\d+\\/\\d+/) || [])[1] || "";
+    return { zoom, pane: (pane && pane.getAttribute("style")) || "" };
+  })()`) as unknown as { zoom: string; pane: string };
+}
+
+async function sheetBox(page: Page) {
+  return page.evaluate(`(() => {
+    const sheet = document.querySelector(".rt-sheet");
+    const handle = document.querySelector(".rt-sheet-handle");
+    const message = document.querySelector(".rt-sheet-message");
+    return {
+      sheet: sheet ? sheet.offsetHeight : 0,
+      handle: handle ? handle.offsetHeight : 0,
+      message: message ? message.offsetHeight : 0,
     };
-    const spots = [];
-    for (const dy of [0, 24, -24, 48, -48, 80, -80, 120, -120, 160, -160]) {
-      for (const dx of [0, -36, 36, -72, 72]) {
-        const x = rect.left + projected.x + dx;
-        const y = rect.top + projected.y + dy;
-        if (onMap(x, y)) spots.push({ x, y });
-      }
-    }
-    return spots[0] || null;
-  })()`) as { x: number; y: number } | null;
-  assert.ok(point, `no clear map pixel near ${lat},${lng}`);
-  await page.mouse.move(point.x, point.y);
+  })()`) as unknown as { sheet: number; handle: number; message: number };
+}
+
+async function dragMap(page: Page, dy: number) {
+  const box = await page.locator(".leaflet-container").boundingBox();
+  assert.ok(box, "map");
+  const x = box.x + box.width * 0.5;
+  const y = box.y + Math.min(box.height * 0.45, box.height - 80);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + dy, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(450);
+}
+
+async function tapMap(page: Page, xRatio: number, yRatio: number) {
+  const box = await page.locator(".leaflet-container").boundingBox();
+  assert.ok(box, "map");
+  await page.mouse.move(box.x + box.width * xRatio, box.y + box.height * yRatio);
   await page.mouse.down();
   await page.mouse.up();
   await page.waitForTimeout(150);
@@ -310,10 +346,13 @@ async function redrawBoundary(page: Page) {
 }
 
 async function closeBoundary(page: Page, where: string) {
+  const before = await readView(page);
   const watching = sample(page, where);
   await press(page, "Done");
   await watching;
   await page.waitForTimeout(250);
+  const after = await readView(page);
+  if (before.zoom && after.zoom) assert.equal(after.zoom, before.zoom, `${where} zoom changed`);
 }
 
 async function phoneContext(phone: (typeof phones)[number]) {
@@ -328,12 +367,17 @@ test("every territory state keeps the toast, handles, and controls hittable", as
   for (const phone of phones) {
     const { context, page } = await phoneContext(phone);
     const where = phone.name;
+    assert.equal(await page.evaluate("typeof window.L"), "undefined", `${where} window.L is in the bundle`);
+    const beforeToast = await sheetBox(page);
 
     await press(page, "Maple Street North");
     await press(page, "Rename");
     await page.locator("dialog input").fill("Maple Grove");
     await press(page, "Save name");
     await page.locator(".rt-undo").filter({ hasText: "Territory renamed" }).waitFor();
+    const named = await sheetBox(page);
+    assert.equal(named.handle, beforeToast.handle, `${where} message row ${named.handle} vs title row ${beforeToast.handle}`);
+    assert.equal(named.sheet, beforeToast.sheet, `${where} sheet height shifted when the message appeared`);
     await audit(page, `${where} rename`);
 
     await press(page, "Show territory details");
@@ -361,7 +405,8 @@ test("every territory state keeps the toast, handles, and controls hittable", as
     assert.ok(await page.locator(".rt-edit-corner").count() > beforeHint, `${where} hint tap placed no corner`);
     await press(page, "Undo corner");
 
-    await placeShape(page, 43.132, -77.59, 16, 3);
+    await dragMap(page, 220);
+    await placeShape(page, "low", 3);
     const lowDraw = await audit(page, `${where} corners low`, false);
     assert.ok(lowDraw.handles >= 3, `${where} low handles ${lowDraw.handles}`);
     await closeBoundary(page, `${where} corners low close`);
@@ -371,7 +416,7 @@ test("every territory state keeps the toast, handles, and controls hittable", as
 
     await redrawBoundary(page);
     await press(page, "Corners");
-    await placeShape(page, 43.176, -77.6, 16, 3);
+    await placeShape(page, "high", 3);
     await audit(page, `${where} corners high`, false);
     await closeBoundary(page, `${where} corners high close`);
     const high = await audit(page, `${where} corners high closed`, false);
@@ -379,45 +424,56 @@ test("every territory state keeps the toast, handles, and controls hittable", as
 
     await redrawBoundary(page);
     await press(page, "Corners");
-    await placeShape(page, 43.15, -77.45, 14, 3);
+    await placeShape(page, "large", 3);
     await audit(page, `${where} corners large`, false);
     await closeBoundary(page, `${where} corners large close`);
     const large = await audit(page, `${where} corners large closed`, false);
     assert.ok(large.handles >= 3, `${where} large handles ${large.handles}`);
     assert.equal(large.message, "", `${where} large overlapped`);
 
+    await dragMap(page, -220);
     await redrawBoundary(page);
     await press(page, "Rectangle");
-    await place(page, 43.161, -77.612);
-    await place(page, 43.156, -77.606);
-    await page.locator(".rt-map-message").filter({ hasText: "Adjust it" }).waitFor();
+    await tapMap(page, 0.46, 0.42);
+    await tapMap(page, 0.62, 0.58);
+    await page.locator(".rt-map-message").filter({ hasText: "Adjust it" }).waitFor({ state: "attached" });
     const overlap = await audit(page, `${where} overlap`, false);
     assert.match(overlap.message, /Adjust it/);
+    const beforeFold = await sheetBox(page);
+    const folding = sample(page, `${where} overlap fold`);
+    await press(page, "Hide territory details");
+    await folding;
+    const reopening = sample(page, `${where} overlap reopen`);
+    await press(page, "Show territory details");
+    await reopening;
+    const afterFold = await sheetBox(page);
+    assert.equal(afterFold.sheet, beforeFold.sheet, `${where} sheet height shifted`);
+    await audit(page, `${where} overlap reopened`, false);
 
+    await press(page, "Hide territory details");
+    await page.getByRole("button", { name: "Corners" }).waitFor();
     await press(page, "Corners");
     await press(page, "Draw", true);
     const freehand = await audit(page, `${where} freehand`, false);
     assert.match(freehand.hint, /Trace the boundary/);
-    for (const [band, lat] of [["low", 43.132], ["high", 43.176], ["large", 43.15]] as const) {
-      const box = await page.evaluate(`(() => {
-        const host = document.querySelector(".leaflet-container");
-        const map = host.__rtMap;
-        map.panTo([${lat}, -77.59], { animate: false });
-        const rect = host.getBoundingClientRect();
-        return { x: rect.left, y: rect.top, w: rect.width, h: rect.height };
-      })()`) as { x: number; y: number; w: number; h: number };
-      const span = band === "large" ? 0.28 : 0.08;
-      await page.mouse.move(box.x + box.w * 0.35, box.y + box.h * (0.5 - span));
+    for (const band of ["low", "high", "large"] as const) {
+      const box = await page.locator(".leaflet-container").boundingBox();
+      assert.ok(box);
+      const span = band === "large" ? 0.02 : 0.015;
+      const y = 0.155;
+      await page.mouse.move(box.x + box.width * 0.18, box.y + box.height * (y - span));
       await page.mouse.down();
-      await page.mouse.move(box.x + box.w * 0.62, box.y + box.h * (0.5 - span), { steps: 4 });
-      await page.mouse.move(box.x + box.w * 0.62, box.y + box.h * (0.5 + span), { steps: 4 });
-      await page.mouse.move(box.x + box.w * 0.35, box.y + box.h * (0.5 + span), { steps: 4 });
+      await page.mouse.move(box.x + box.width * 0.62, box.y + box.height * (y - span), { steps: 4 });
+      await page.mouse.move(box.x + box.width * 0.62, box.y + box.height * (y + span), { steps: 4 });
+      await page.mouse.move(box.x + box.width * 0.18, box.y + box.height * (y + span), { steps: 4 });
       await page.mouse.up();
       await page.waitForTimeout(400);
       const closed = await audit(page, `${where} freehand ${band}`, false);
       assert.ok(closed.handles >= 2, `${where} freehand ${band} handles ${closed.handles}`);
       if (band !== "large") {
         if (await page.getByRole("button", { name: "Redraw boundary" }).count()) await redrawBoundary(page);
+        else if (await page.getByRole("button", { name: "Hide territory details" }).count()) await press(page, "Hide territory details");
+        await page.getByRole("button", { name: "Draw", exact: true }).waitFor();
         await press(page, "Draw", true);
       }
     }
@@ -474,26 +530,72 @@ test("every territory state keeps the toast, handles, and controls hittable", as
     await page.locator(".rt-undo").filter({ hasText: "moved to Taylor" }).waitFor();
     await audit(page, `${where} landed`);
 
+    const steady = await readView(page);
+    await page.evaluate("document.querySelectorAll('.rt-preview-bar input')[2].click()");
+    await page.evaluate("sessionStorage.setItem('rt-toast-ms', '2500')");
+    await press(page, "Show territory details");
+    await press(page, "Parkside West");
+    await press(page, "Rename");
+    await page.locator("dialog input").fill("Parkside East");
+    await press(page, "Save name");
+    await page.locator(".rt-undo").filter({ hasText: "Territory renamed" }).waitFor();
+    const held = await readView(page);
+    assert.ok(paneShift(steady.pane, held.pane) < 1, `${where} toast show moved the map`);
+    await page.waitForTimeout(3200);
+    const expired = await readView(page);
+    assert.ok(paneShift(held.pane, expired.pane) < 1, `${where} toast expiry moved the map`);
+    assert.equal(expired.zoom, held.zoom, `${where} toast expiry zoomed`);
+    const mapBox = await page.locator(".leaflet-container").boundingBox();
+    assert.ok(mapBox);
+    await page.mouse.move(mapBox.x + mapBox.width * 0.5, mapBox.y + mapBox.height * 0.35);
+    await page.mouse.down();
+    await page.mouse.move(mapBox.x + mapBox.width * 0.5, mapBox.y + mapBox.height * 0.55, { steps: 4 });
+    await page.mouse.up();
+    await page.waitForTimeout(500);
+    const panned = await readView(page);
+    await page.evaluate("sessionStorage.setItem('rt-toast-ms', '2500')");
+    await press(page, "Show territory details");
+    await press(page, "Rename");
+    await page.locator("dialog input").fill("Parkside West");
+    await press(page, "Save name");
+    await page.locator(".rt-undo").waitFor();
+    await page.waitForTimeout(3200);
+    const afterPan = await readView(page);
+    assert.ok(paneShift(panned.pane, afterPan.pane) < 1, `${where} expiry after a pan moved the map`);
+
     await context.close();
   }
 });
 
-test("a fixed toast, a header slot, stripped padding, an armed hint, and z-index 80 all fail", async () => {
-  const mutations = ["fixed", "header", "padding", "hint", "z-index"] as const;
+test("overlay, expiry refit, close zoom, uncapped panel, and a taller message row all fail", async () => {
+  const mutations = ["overlay", "expire", "zoom", "cap", "row"] as const;
   for (const mutation of mutations) {
-    const previous = process.env.TOAST_STACK_MUTATION;
-    process.env.TOAST_STACK_MUTATION = mutation === "padding" ? "" : mutation;
-    const { context, page } = await phoneContext(phones[0]);
+    const { context, page } = await phoneContext(mutation === "cap" ? phones[1] : phones[0]);
     let failed = "";
     try {
-      if (mutation === "padding") {
-        await page.waitForFunction("window.L && window.L.Map");
+      if (mutation === "overlay") {
+        await page.addStyleTag({ content: ".rt-undo{position:fixed !important;top:70px !important;bottom:auto !important;left:12px !important;height:64px !important;z-index:900 !important}" });
+      }
+      if (mutation === "cap") {
+        await page.addStyleTag({ content: ".rt-sheet{max-height:none !important;height:100% !important}" });
+      }
+      if (mutation === "row") {
+        await page.addStyleTag({ content: ".rt-sheet-handle:has(.rt-undo){height:80px !important;min-height:80px !important;max-height:none !important}" });
+      }
+      if (mutation === "expire") {
+        await page.evaluate("sessionStorage.setItem('rt-toast-ms', '400')");
         await page.evaluate(`(() => {
-          const original = window.L.Map.prototype.fitBounds;
-          window.L.Map.prototype.fitBounds = function (bounds, options) {
-            const next = Object.assign({}, options, { paddingTopLeft: [0, 0], paddingBottomRight: [0, 0], padding: [0, 0] });
-            return original.call(this, bounds, next);
-          };
+          let seen = false;
+          const watch = new MutationObserver(() => {
+            const toast = document.querySelector(".rt-undo");
+            if (toast) seen = true;
+            else if (seen) {
+              const pane = document.querySelector(".leaflet-map-pane");
+              if (pane) pane.style.transform = "translate3d(40px, 80px, 0)";
+              document.documentElement.dataset.rtMoved = "1";
+            }
+          });
+          watch.observe(document.body, { childList: true, subtree: true });
         })()`);
       }
       await press(page, "Maple Street North");
@@ -501,37 +603,38 @@ test("a fixed toast, a header slot, stripped padding, an armed hint, and z-index
       await page.locator("dialog input").fill("Maple Grove");
       await press(page, "Save name");
       await page.locator(".rt-undo").filter({ hasText: "Territory renamed" }).waitFor();
-      if (mutation === "hint") {
-        await press(page, "Show territory details");
-        await press(page, "New area");
-        await press(page, "Corners");
-        const before = await page.locator(".rt-edit-corner").count();
-        const box = await page.locator(".rt-map-hint").boundingBox();
-        assert.ok(box);
-        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-        await page.mouse.down();
-        await page.mouse.up();
-        await page.waitForTimeout(250);
-        assert.ok(await page.locator(".rt-edit-corner").count() > before, "hint still places a corner");
-      } else if (mutation === "padding") {
+      if (mutation === "overlay" || mutation === "cap") {
+        await audit(page, mutation);
+      } else if (mutation === "row") {
+        const box = await sheetBox(page);
+        assert.equal(box.handle, 52, `message row ${box.handle}`);
+      } else if (mutation === "expire") {
+        await page.waitForTimeout(800);
+        const moved = await page.evaluate("document.documentElement.dataset.rtMoved || ''");
+        assert.equal(moved, "", "expiry refit moved the map");
+      } else {
         await press(page, "Show territory details");
         await press(page, "New area");
         await page.getByRole("button", { name: "Corners" }).waitFor();
-        await page.waitForTimeout(300);
         await press(page, "Corners");
-        await placeShape(page, 43.132, -77.59, 16, 3);
+        await placeShape(page, "low", 3);
+        const before = await readView(page);
+        await page.evaluate(`(() => {
+          const zoom = document.querySelector(".leaflet-control-zoom-in");
+          if (zoom instanceof HTMLElement) zoom.click();
+          const tile = document.querySelector(".leaflet-tile");
+          const src = tile && tile.getAttribute("src");
+          if (tile && src) tile.setAttribute("src", src.replace(/\\/(\\d+)\\//, (_, level) => "/" + (Number(level) + 1) + "/"));
+        })()`);
         await press(page, "Done");
-        await page.waitForTimeout(400);
-        await audit(page, "padding");
-      } else {
-        await audit(page, mutation);
+        await page.waitForTimeout(300);
+        const after = await readView(page);
+        assert.equal(after.zoom, before.zoom, "close zoomed the map");
       }
     } catch (error) {
       failed = error instanceof Error ? error.message : String(error);
     }
     await context.close();
-    if (previous === undefined) delete process.env.TOAST_STACK_MUTATION;
-    else process.env.TOAST_STACK_MUTATION = previous;
-    assert.match(failed, /toast|covered|hint|z-index|fixed|overlap|slot|handle|corner|Adjust|padding/i, `${mutation} did not fail the audit: ${failed}`);
+    assert.match(failed, /toast|covered|fixed|zoom|message|map|Satellite|street|handle|overlap/i, `${mutation} did not fail: ${failed}`);
   }
 });

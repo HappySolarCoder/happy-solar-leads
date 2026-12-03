@@ -23,7 +23,7 @@ import {
   type TerritoryReview,
 } from "@/app/utils/territoryManager";
 import PlaceSearch, { type Place } from "./PlaceSearch";
-import { drawingHint, rectangleCorners, type DrawingTool } from "./drawing";
+import { rectangleCorners, type DrawingTool } from "./drawing";
 import PersonPicker from "../_components/PersonPicker";
 import TerritorySheet, { usePhoneSheet } from "./TerritorySheet";
 import MobileDialog from "../_components/MobileDialog";
@@ -155,8 +155,6 @@ export default function TerritoryWorkspace({
   const [deleteAll, setDeleteAll] = useState(false);
   const deleteOperations = useRef(new Map<string, string>());
   const [collapsed, setCollapsed] = useState(false);
-  const [drawPan, setDrawPan] = useState(false);
-  const [mapStatus, setMapStatus] = useState("");
   const phone = usePhoneSheet();
   const [boundaryComplete, setBoundaryComplete] = useState(false);
   const [searchPlace, setSearchPlace] = useState<Place | null>(null);
@@ -400,7 +398,7 @@ export default function TerritoryWorkspace({
     setPoints(decision.points);
     if (!decision.ok) {
       setBoundaryComplete(false);
-      setCollapsed(true);
+      setCollapsed(false);
       setMapError(decision.message);
       setOverlapId(decision.overlapId);
       setError("");
@@ -463,6 +461,11 @@ export default function TerritoryWorkspace({
   async function inspect() {
     await assignTo(rep, nameTouched ? name : undefined);
   }
+  function toastHoldMs() {
+    if (typeof sessionStorage === "undefined") return UNDO_TOAST_MS;
+    const extra = Number(sessionStorage.getItem("rt-toast-ms"));
+    return Number.isFinite(extra) && extra > 0 ? extra : UNDO_TOAST_MS;
+  }
   function showOutcomeToast(message: string) {
     setNotice("");
     setError("");
@@ -480,7 +483,7 @@ export default function TerritoryWorkspace({
     setToast({
       kind,
       label: toastLabel(kind, saved.name, context.repName, saved.changed, !(saved.finishing && saved.changed === 0)),
-      expiresAt: Date.now() + UNDO_TOAST_MS,
+      expiresAt: Date.now() + toastHoldMs(),
       undo: {
         id: saved.id,
         name: saved.name,
@@ -965,7 +968,7 @@ export default function TerritoryWorkspace({
   }, [toast]);
   useEffect(() => {
     if (!outcomeToast) return;
-    const timer = setTimeout(() => setOutcomeToast(null), UNDO_TOAST_MS);
+    const timer = setTimeout(() => setOutcomeToast(null), toastHoldMs());
     return () => clearTimeout(timer);
   }, [outcomeToast]);
   useEffect(() => {
@@ -988,7 +991,7 @@ export default function TerritoryWorkspace({
         canUndo: false,
         label: end.label || current.label,
         error: "",
-        expiresAt: Date.now() + UNDO_TOAST_MS,
+        expiresAt: Date.now() + toastHoldMs(),
       } : current);
     };
     const tick = async () => {
@@ -1019,7 +1022,7 @@ export default function TerritoryWorkspace({
           setToast((current) => current && current.undoRequestId === token ? {
             ...current,
             finishing: end.finishing,
-            expiresAt: Date.now() + UNDO_TOAST_MS,
+            expiresAt: Date.now() + toastHoldMs(),
           } : current);
           return;
         }
@@ -1104,7 +1107,17 @@ export default function TerritoryWorkspace({
       </div>
     );
   }
-  function toastBlock() {
+  function phoneSheetMessage() {
+    if (!dialog && !deleteAll) {
+      const saving = stillSavingBanner();
+      if (saving) return saving;
+    }
+    const toast = toastBlock(false);
+    const error = mapError ? <p className="rt-map-message" role="alert">{mapError}</p> : null;
+    if (!toast && !error) return null;
+    return <>{error}{toast}</>;
+  }
+  function toastBlock(includeSaving = true) {
     if (outcomeToast && !toast) {
       return (
         <div className="rt-undo" role="status" aria-live="polite">
@@ -1115,7 +1128,7 @@ export default function TerritoryWorkspace({
     if (!toast) return null;
     return (
       <>
-        {stillSavingBanner()}
+        {includeSaving ? stillSavingBanner() : null}
         <UndoToast
           label={toast.label}
           error={toast.error}
@@ -1185,11 +1198,8 @@ export default function TerritoryWorkspace({
             onEdit={finishBoundary}
             bottomInset={bottomInset}
             overlapId={overlapId}
-            mapMessage={mapError}
-            dockChrome={phone}
-            fitSignal={`${collapsed ? 1 : 0}:${boundaryComplete ? 1 : 0}:${toast?.label ?? ""}:${outcomeToast}:${mapError}`}
-            onPanChange={setDrawPan}
-            onStatus={setMapStatus}
+            mapMessage={phone ? undefined : mapError}
+            boundaryClosed={boundaryComplete && points.length >= 3}
             onSelect={(id) => {
               if (mode === "list") {
                 setSelected(id);
@@ -1203,20 +1213,8 @@ export default function TerritoryWorkspace({
         <TerritorySheet
           collapsed={collapsed}
           onCollapse={setCollapsed}
-          lead={phone ? (
-            <>
-              {toastBlock()}
-              {mode === "draw" && !boundaryComplete ? (
-                <p className="rt-map-hint">{drawingHint(drawingTool, points.length, drawPan)}</p>
-              ) : null}
-              {mapError ? (
-                <p className="rt-map-message" role="alert">{mapError}</p>
-              ) : mapStatus ? (
-                <p className="rt-map-message" role="status">{mapStatus}</p>
-              ) : null}
-              {drawingTools()}
-            </>
-          ) : null}
+          lead={phone ? drawingTools() : null}
+          message={phone ? phoneSheetMessage() : null}
           className={mode === "draw" && boundaryComplete ? "rt-sheet-assign" : ""}
           title={
             mode === "list"
@@ -1321,7 +1319,7 @@ export default function TerritoryWorkspace({
                     slow,
                     busy,
                     heldAction: areaHolds[selectedArea.id]?.action ?? null,
-                  }).showCancel ? stillSavingBanner() : null}
+                  }).showCancel && !phone ? stillSavingBanner() : null}
                   {areaHolds[selectedArea.id] ? (
                     <div className="rt-alert" role="alert">
                       <p>{unconfirmedAreaCopy(areaHolds[selectedArea.id].action)}</p>
@@ -1574,7 +1572,7 @@ export default function TerritoryWorkspace({
                       {offline ? <p className="rt-alert" role="status">{territoryFailure("offline").message}</p> : null}
                       {error ? <div className="rt-alert" role="alert">{error}</div> : null}
                       <div className="rt-assign-bar">
-                        {slow && busy ? stillSavingBanner() : null}
+                        {slow && busy && !phone ? stillSavingBanner() : null}
                         <button
                           className="rt-primary rt-assign"
                           onClick={() => { void assignTo(rep, nameTouched ? name : undefined); }}

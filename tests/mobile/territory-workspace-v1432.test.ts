@@ -173,11 +173,10 @@ function assertVisibleOutcome(message: string) {
   assert.equal(region.querySelector("button"), null, "no Undo button");
   const text = [...region.querySelectorAll("p")].find((node) => (node.textContent || "").includes(message));
   assert.ok(text, message);
-  assert.equal(text.closest(".rt-sheet"), null, "outside the sheet");
+  assert.ok(text.closest(".rt-sheet-handle"), "in the sheet title row");
   assert.equal(text.closest("[inert]"), null, "not inside an inert ancestor");
   let node: Element | null = text;
   while (node) {
-    assert.equal(node.classList.contains("is-collapsed"), false, "collapsed ancestor");
     assert.notEqual(node.getAttribute("aria-hidden"), "true");
     const style = getComputedStyle(node);
     assert.notEqual(style.display, "none");
