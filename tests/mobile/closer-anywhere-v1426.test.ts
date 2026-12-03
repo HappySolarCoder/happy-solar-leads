@@ -222,7 +222,7 @@ test("K7 the diff adds no sales role and leaves the gates and knock counter unto
     "app/field/areaGate.ts",
     "app/utils/proximityEnforcement.ts",
     "app/utils/gpsRule.ts",
-    "app/field/serverDispo.ts",
+    // 14.32 changes the notes wire stamp in serverDispo.ts. The sales-role scan below still covers that diff.
     "app/field/useFieldData.ts",
     "app/utils/knockCount.ts",
     "app/page.tsx",

@@ -68,6 +68,112 @@ export function lockedRequestDecision(
   return "send-new";
 }
 
+export type AreaOp = "transfer" | "delete" | "rename";
+
+/** Transfer, delete, and rename say what failed. A new area still talks about the boundary. */
+export function unconfirmedAreaCopy(action: AreaOp): string {
+  if (action === "transfer") return "Couldn't confirm the transfer.";
+  if (action === "delete") return "Couldn't confirm the delete.";
+  return "Couldn't confirm the rename.";
+}
+
+export type ScreenHold =
+  | { scope: "draw"; requestId: string }
+  | { scope: "area"; requestId: string; areaId: string; action: AreaOp }
+  | null;
+
+/** A held transfer or delete does not block drawing a new area. A held new area does. */
+export function newAreaOpens(hold: ScreenHold): boolean {
+  return hold?.scope !== "draw";
+}
+
+/** Only the area whose request may have landed is locked. Every other area stays usable. */
+export function areaStaysUsable(hold: ScreenHold, areaId: string): boolean {
+  if (!hold || hold.scope !== "area") return true;
+  return hold.areaId !== areaId;
+}
+
+/** The sheet X closes a locked new area without dropping its pending request. */
+export function closeDrawSheet(drawLocked: boolean): "hide" | "clear" {
+  return drawLocked ? "hide" : "clear";
+}
+
+/**
+ * While the result is unknown, Check retries with the request that already left.
+ * A new id is minted only after that hold is gone.
+ */
+export function retryRequestId(pendingId: string | null, unknown: boolean, mint: () => string): { id: string; minted: boolean } {
+  if (unknown && pendingId) return { id: pendingId, minted: false };
+  return { id: mint(), minted: true };
+}
+
+function areaFacts(body: unknown, areaId: string): {
+  found: boolean;
+  archived: boolean;
+  userId: string;
+  name: string;
+  targetId: string;
+} {
+  const probe = versionProbe(body, areaId);
+  if (!body || typeof body !== "object") {
+    return { found: probe.found, archived: probe.archived, userId: "", name: "", targetId: "" };
+  }
+  const record = body as {
+    archived?: unknown;
+    userId?: unknown;
+    name?: unknown;
+    assignment?: { targetId?: unknown } | null;
+    territories?: { id?: string; userId?: string; name?: string; assignment?: { targetId?: string } | null }[];
+  };
+  if (Array.isArray(record.territories)) {
+    const area = record.territories.find((item) => item.id === areaId);
+    return {
+      found: !!area,
+      archived: false,
+      userId: area?.userId || "",
+      name: area?.name || "",
+      targetId: area?.assignment?.targetId || "",
+    };
+  }
+  return {
+    found: probe.found,
+    archived: probe.archived || record.archived === true,
+    userId: typeof record.userId === "string" ? record.userId : "",
+    name: typeof record.name === "string" ? record.name : "",
+    targetId: typeof record.assignment?.targetId === "string" ? record.assignment.targetId : "",
+  };
+}
+
+/**
+ * Check reads that area's version. A confirmed change or a definite miss clears the hold.
+ * Anything else retries the same request.
+ */
+export function classifyAreaCheck(input: {
+  ok: boolean;
+  status?: number;
+  code?: string;
+  body?: unknown;
+  areaId: string;
+  action: AreaOp;
+  targetUserId?: string;
+  name?: string;
+}): "clear" | "retry" {
+  if (!input.ok) {
+    if (input.status === 404 || input.code === "not_found") return "clear";
+    return "retry";
+  }
+  const area = areaFacts(input.body, input.areaId);
+  if (!area.found || area.archived) return "clear";
+  if (input.action === "delete") return "retry";
+  if (input.action === "transfer") {
+    const owner = area.userId || area.targetId;
+    if (input.targetUserId && owner === input.targetUserId) return "clear";
+    return "retry";
+  }
+  if (input.name && area.name === input.name) return "clear";
+  return "retry";
+}
+
 export function saveNeedsRep(rep: string) {
   return !rep;
 }

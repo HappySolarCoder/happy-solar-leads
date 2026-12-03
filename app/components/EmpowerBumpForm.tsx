@@ -20,7 +20,7 @@ import {
   type EmpowerBumpPayload,
   type EstimatedBand,
 } from '@/app/empower/bumpLogic';
-import { empowerNotice, queuedDraftFor, type EmpowerOutcome } from '@/app/empower/empowerBump';
+import { empowerNotice, empowerSubmitLabel, queuedDraftFor, type EmpowerOutcome } from '@/app/empower/empowerBump';
 
 interface EmpowerBumpFormProps {
   lead: {
@@ -286,7 +286,7 @@ export default function EmpowerBumpForm({ lead, homeowner, town, onClose, onSubm
         <div className="border-t px-6 py-4 flex gap-3">
           <button type="button" onClick={onClose} className="flex-1 px-4 py-2 border border-[#E2E8F0] rounded-lg text-[#718096] hover:bg-[#F7FAFC]">Cancel</button>
           <button type="button" onClick={handleSubmit} disabled={saving} className="flex-1 px-4 py-2 bg-[#14b8a6] text-white rounded-lg font-medium disabled:opacity-50">
-            {saving ? 'Saving…' : 'Save Empower Bump'}
+            {empowerSubmitLabel(saving)}
           </button>
         </div>
       </div>

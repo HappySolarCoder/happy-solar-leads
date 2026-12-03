@@ -19,7 +19,13 @@ import {
   isCheapVersionRead,
   measureTaps,
   planFinishPoll,
+  areaStaysUsable,
+  classifyAreaCheck,
+  closeDrawSheet,
   lockedRequestDecision,
+  newAreaOpens,
+  retryRequestId,
+  unconfirmedAreaCopy,
   recentChipCommitsAssign,
   resolvedTerritoryName,
   START_OVER_UNCONFIRMED,
@@ -58,7 +64,9 @@ import {
   postUntilDone,
   reverseTransferBody,
   shouldDismissToast,
+  STILL_FINISHING_MESSAGE,
   toastLabel,
+  toastWhenPollEnds,
   UNDO_PAGE_BUDGET,
   UNDO_TOAST_MS,
 } from "../../app/mobile/territories/undoAction";
@@ -380,11 +388,13 @@ test("draw, transfer, and delete tap counts before and after", () => {
   assert.match(source, /recentChipCommitsAssign\(/);
   assert.match(source, /deleteNeedsConfirm\(/);
   assert.match(source, /onRecentRep/);
-  assert.match(source, /shouldLockAfterError\(e\) && pending\.current/);
+  assert.match(source, /shouldLockAfterError\(e\) && inflightScope\.current === "draw"/);
+  assert.match(source, /shouldLockAfterError\(e\) && inflightScope\.current === "area"/);
   assert.match(source, /lockedRequestDecision\(/);
-  assert.match(source, /function start\(\) \{\s*offlineRetry\.current\.abandon\(\)/);
-  assert.match(source, /function cancel\(\) \{\s*offlineRetry\.current\.abandon\(\)/);
+  assert.match(source, /newAreaOpens\(/);
+  assert.match(source, /closeDrawSheet\(drawLocked\)/);
   assert.match(source, /function redraw\([^)]*\) \{\s*offlineRetry\.current\.abandon\(\)/);
+  assert.match(source, />Check</);
   assert.ok(source.split("stillSavingBanner()").length - 1 >= 4);
 });
 
@@ -429,6 +439,57 @@ test("cancel after a sent request locks the form, and an abandoned offline save 
   outer.abort();
   await assert.rejects(hang, (error: { code?: string; leftPhone?: boolean }) => error.code === "aborted" && error.leftPhone === true);
   assert.equal(released, true);
+});
+
+test("a cancelled transfer does not lock the rest of the screen", () => {
+  const hold = { scope: "area" as const, requestId: "req-transfer", areaId: "maple", action: "transfer" as const };
+  assert.equal(newAreaOpens(hold), true);
+  assert.equal(areaStaysUsable(hold, "elm"), true);
+  assert.equal(areaStaysUsable(hold, "maple"), false);
+  assert.equal(unconfirmedAreaCopy("transfer"), "Couldn't confirm the transfer.");
+  assert.equal(unconfirmedAreaCopy("delete"), "Couldn't confirm the delete.");
+  assert.equal(closeDrawSheet(true), "hide");
+  assert.equal(closeDrawSheet(false), "clear");
+  assert.equal(newAreaOpens({ scope: "draw", requestId: "req-draw" }), false);
+  const confirmed = classifyAreaCheck({
+    ok: true,
+    areaId: "maple",
+    action: "transfer",
+    targetUserId: "jordan",
+    body: { id: "maple", version: "2", archived: false, assignment: { targetId: "jordan", done: true } },
+  });
+  assert.equal(confirmed, "clear");
+  assert.equal(classifyAreaCheck({
+    ok: false,
+    status: 404,
+    code: "not_found",
+    areaId: "maple",
+    action: "delete",
+  }), "clear");
+  assert.equal(classifyAreaCheck({
+    ok: true,
+    areaId: "maple",
+    action: "delete",
+    body: { id: "maple", version: "1", archived: false },
+  }), "retry");
+  assert.equal(classifyAreaCheck({
+    ok: false,
+    status: 0,
+    code: "timeout",
+    areaId: "maple",
+    action: "transfer",
+  }), "retry");
+  const retry = retryRequestId("req-transfer", true, () => "req-new");
+  assert.equal(retry.id, "req-transfer");
+  assert.equal(retry.minted, false);
+  const fresh = retryRequestId(null, false, () => "req-new");
+  assert.equal(fresh.minted, true);
+  assert.equal(toastWhenPollEnds(false).label, STILL_FINISHING_MESSAGE);
+  assert.equal(toastWhenPollEnds(false).canUndo, false);
+  assert.equal(toastWhenPollEnds(false).finishing, false);
+  assert.equal(toastWhenPollEnds(true).canUndo, true);
+  const css = readFileSync(path.join(root, "app/mobile/mobile.css"), "utf8");
+  assert.match(css, /\.raydar-mobile \.rt-shell button\.rt-danger \{[^}]*#B3261E/);
 });
 
 test("a locked save keeps its request id and a changed body does not send", () => {

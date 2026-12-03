@@ -239,7 +239,7 @@ export function fieldDispoBody(
   const sourcePatch = patch ?? reportingPatch(m, user);
   if (!DRAFT_ID_PATTERN.test(m.id))
     throw invalid("Draft id is not a valid idempotency key.");
-  const actionAt = isoString(m.createdAt);
+  const actionAt = isoString(m.sentActionAt || m.createdAt);
   if (!actionAt) throw invalid("Invalid knock time. Check the device clock.");
   const leadId = m.leadId;
   if (!leadId || leadId.includes("/") || leadId.length > 1500) throw invalid("Lead id is not valid for the disposition route.");
@@ -890,7 +890,7 @@ function restampNotes(draft: PendingMutation, atMs: number): PendingMutation {
   if (!known.includes(text)) known.push(text);
   return {
     ...draft,
-    createdAt: new Date(atMs).toISOString(),
+    sentActionAt: new Date(atMs).toISOString(),
     knownSentNotes: known.slice(-KNOWN_SENT_LIMIT),
   };
 }
@@ -900,8 +900,9 @@ function restampNotes(draft: PendingMutation, atMs: number): PendingMutation {
  * response. An actionAt more than 10 minutes ahead of that time is clamped
  * to server time minus 30 seconds before the first send. With no Date header
  * yet, the original actionAt is sent and a 400 field=actionAt restamps once.
- * An actionAt more than 25 days back is re-stamped to local now before sending.
- * Both keep the draft id. Knocks are unchanged.
+ * An actionAt more than 25 days back is re-stamped on the wire only.
+ * createdAt stays the time the rep saved the note, so a later draft still
+ * orders and merges against it. Both keep the draft id. Knocks are unchanged.
  */
 function stampNotesActionAt(
   draft: PendingMutation,

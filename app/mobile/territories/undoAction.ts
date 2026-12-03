@@ -6,6 +6,13 @@ export const UNDO_FINISH_WAIT_MS = 60_000;
 
 export const UNDO_CHANGED_MESSAGE = "Something changed. Refresh and try again.";
 export const UNDO_UNSURE_MESSAGE = "Not sure it went through. Check the list.";
+export const STILL_FINISHING_MESSAGE = "Still finishing. Check the area in a moment.";
+
+/** Polling stopped without a result. Drop Undo so the toast cannot spin forever. */
+export function toastWhenPollEnds(settled: boolean): { finishing: boolean; canUndo: boolean; label: string | null } {
+  if (settled) return { finishing: false, canUndo: true, label: null };
+  return { finishing: false, canUndo: false, label: STILL_FINISHING_MESSAGE };
+}
 export const MOVED_BACK_LABEL = (pins: number) => `Moved back · ${pins} pins`;
 
 export type UndoKind = "create" | "transfer" | "delete";

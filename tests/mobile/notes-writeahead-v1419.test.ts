@@ -9,7 +9,7 @@ import { NOTES_ACTION_AT_RETRY_MESSAGE, PHONE_CLOCK_NOTICE, SYNC_REASON } from "
 import { reopenDeniedParked, resetParkedReopenForTests } from "../../app/field/draftMigration";
 import { putDraft, readDrafts } from "../../app/field/deviceStore";
 import { NOTES_MAX_CHARS, NOTES_OTHER_REP_MESSAGE, NOTES_TOO_LONG_MESSAGE, parkedNotesNotice, phoneClockNotice } from "../../app/field/notesLimits";
-import { SERVER_DISPO_SLOW_RETRY_MS, deliverFieldDispo, postFieldDispo, resetServerClockForTests } from "../../app/field/serverDispo";
+import { SERVER_DISPO_SLOW_RETRY_MS, deliverFieldDispo, postFieldDispo, resetLandedNotes, resetServerClockForTests } from "../../app/field/serverDispo";
 import { syncOutbox } from "../../app/field/syncOutbox";
 import type { PendingMutation } from "../../app/field/types";
 import type { User } from "../../app/types";
@@ -2043,7 +2043,7 @@ test("xCoOverLimit and xCoOverLimitDirect keep a 60k note and park the second", 
   const firstText = "A".repeat(60_000);
   const secondText = "B".repeat(60_000);
   assert.ok(firstText.length + secondText.length > NOTES_MAX_CHARS);
-  resetServerClockForTests();
+  resetLandedNotes();
   resetQueueSeqForTests();
   const first = acceptDisposition([], note("sixty-a", firstText, "S"));
   const second = acceptDisposition([first], note("sixty-b", secondText, "S", {
@@ -2053,10 +2053,12 @@ test("xCoOverLimit and xCoOverLimitDirect keep a 60k note and park the second", 
   assert.deepEqual(supersededNotesIds([first], second), []);
   let rows = [first, second];
   const holder = { notes: "S" };
-  const sendNow = Date.parse(at) + 40 * 24 * 60 * 60 * 1000;
+  const origin = Date.parse(at) + 40 * 24 * 60 * 60 * 1000;
+  const wall = Date.now();
+  const now = () => origin + (Date.now() - wall);
   await syncOutbox(outbox(() => rows, (next) => { rows = next; }, async (row) => {
     await deliverFieldDispo(row, owner, {
-      now: () => sendNow,
+      now,
       getToken: async () => "token",
       commit: async () => { throw Error("notes use the route"); },
       post: async (_path, init) => {
@@ -2065,7 +2067,7 @@ test("xCoOverLimit and xCoOverLimitDirect keep a 60k note and park the second", 
         return routePost(holder)(_path, init);
       },
     });
-  }, sendNow));
+  }, now));
   assert.equal(holder.notes, firstText);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].notes, secondText);
@@ -2089,6 +2091,47 @@ test("xCoOverLimit and xCoOverLimitDirect keep a 60k note and park the second", 
     (error: Error) => error.message === NOTES_TOO_LONG_MESSAGE,
   );
   assert.equal(record, firstText);
+});
+
+test("two notes older than 25 days on one lead both survive in saved order", async () => {
+  resetLandedNotes();
+  resetServerClockForTests();
+  resetQueueSeqForTests();
+  const old = Date.parse(at);
+  const first = note("old-a", "S\nAlpha", "S", {
+    createdAt: new Date(old).toISOString(),
+    queueSeq: 1,
+  });
+  const second = note("old-b", "S\nBeta", "S", {
+    createdAt: new Date(old + 2000).toISOString(),
+    queueSeq: 2,
+  });
+  assert.ok(second.createdAt > first.createdAt);
+  let rows = [first, second];
+  const holder = { notes: "S" };
+  const origin = old + 40 * 24 * 60 * 60 * 1000;
+  const wall = Date.now();
+  const now = () => origin + (Date.now() - wall);
+  const sentAt: string[] = [];
+  await syncOutbox(outbox(() => rows, (next) => { rows = next; }, async (row) => {
+    assert.equal(row.createdAt < new Date(origin).toISOString(), true);
+    await deliverFieldDispo(row, owner, {
+      now,
+      getToken: async () => "token",
+      commit: async () => { throw Error("notes use the route"); },
+      post: async (_path, init) => {
+        const body = JSON.parse(String(init?.body)) as { notes?: string; actionAt?: string };
+        sentAt.push(body.actionAt || "");
+        return routePost(holder)(_path, init);
+      },
+    });
+  }, now));
+  assert.match(holder.notes, /Alpha/);
+  assert.match(holder.notes, /Beta/);
+  assert.ok(holder.notes.indexOf("Alpha") < holder.notes.indexOf("Beta"), holder.notes);
+  assert.equal(rows.length, 0);
+  assert.ok(sentAt.length >= 1);
+  assert.ok(Date.parse(sentAt[0]) > old + 25 * 24 * 60 * 60 * 1000);
 });
 
 function isQueued(row: PendingMutation): boolean {
@@ -2140,8 +2183,9 @@ function outbox(
   read: () => PendingMutation[],
   store: (rows: PendingMutation[]) => void,
   send: (row: PendingMutation) => Promise<void>,
-  now = Date.parse(at),
+  now: number | (() => number) = Date.parse(at),
 ) {
+  const clock = typeof now === "function" ? now : () => now;
   return {
     read: async () => read(),
     send,
@@ -2152,7 +2196,7 @@ function outbox(
     insert: async (row: PendingMutation) => { store([...read(), row]); },
     report: async () => {},
     active: () => true,
-    now: () => now,
+    now: clock,
     random: () => 0,
   };
 }

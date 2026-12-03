@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { deliverEmpowerBump, memoryEmpowerStorage, queuedDraftFor, resetEmpowerFlushForTests } from "../../app/empower/empowerBump";
+import { deliverEmpowerBump, EMPOWER_ALREADY_SENT_MESSAGE, empowerSubmitLabel, memoryEmpowerStorage, queuedDraftFor, resetEmpowerFlushForTests, storedEmpowerState } from "../../app/empower/empowerBump";
 import type { EmpowerBumpPayload } from "../../app/empower/bumpLogic";
 
 function payload(patch: Partial<EmpowerBumpPayload> = {}): EmpowerBumpPayload {
@@ -71,20 +71,20 @@ test("three reopens after a 403 keep one queued draft and the latest payload", a
   assert.equal(queuedDraftFor("rep-2", "door-1", storage), null);
 });
 
-test("a newer payload waits for the in-flight send and is not dropped", async () => {
+test("a submit during an in-flight send does not create a second draft", async () => {
   resetEmpowerFlushForTests();
+  assert.equal(empowerSubmitLabel(true), "Sending… wait for the result");
+  assert.equal(empowerSubmitLabel(false), "Save Empower Bump");
   const storage = memoryEmpowerStorage();
   let release: (response: Response) => void = () => {};
   const gate = new Promise<Response>((resolve) => { release = resolve; });
   let posts = 0;
-  const bodies: string[] = [];
   const deps = {
     uid: "rep-1",
     storage,
     getToken: async () => "token",
-    post: async (_path: string, init?: RequestInit) => {
+    post: async () => {
       posts += 1;
-      bodies.push(String(init?.body ?? ""));
       return gate;
     },
     online: () => true,
@@ -94,37 +94,43 @@ test("a newer payload waits for the in-flight send and is not dropped", async ()
   const second = deliverEmpowerBump(payload({ draftId: "draft-race", name: "Bea" }), deps);
   release(json(403));
   await first;
-  await second;
+  const waited = await second;
   assert.equal(posts, 1);
-  assert.match(bodies[0], /Ada/);
-  assert.equal(queuedDraftFor("rep-1", "door-1", storage)?.payload.name, "Bea");
+  assert.equal(waited.status, "signin");
+  assert.equal(queuedDraftFor("rep-1", "door-1", storage)?.payload.name, "Ada");
+  assert.equal(storedEmpowerState("draft-race", storage, "rep-1"), "queued");
 });
 
-test("a sent in-flight draft stays sent while the newer edits stay queued", async () => {
+test("sent or unconfirmed in-flight bumps discard newer edits", async () => {
   resetEmpowerFlushForTests();
   const storage = memoryEmpowerStorage();
   let release: (response: Response) => void = () => {};
   const gate = new Promise<Response>((resolve) => { release = resolve; });
+  let posts = 0;
   const deps = {
     uid: "rep-1",
     storage,
     getToken: async () => "token",
-    post: async () => gate,
+    post: async () => {
+      posts += 1;
+      return gate;
+    },
     online: () => true,
   };
   const first = deliverEmpowerBump(payload({ draftId: "draft-sent", name: "Ada" }), deps);
   await new Promise((resolve) => setTimeout(resolve, 0));
   const second = deliverEmpowerBump(payload({ draftId: "draft-sent", name: "Bea" }), deps);
   release(json(200));
-  const settled = await first;
-  await second;
-  assert.equal(settled.status, "sent");
-  const rows = queuedDraftFor("rep-1", "door-1", storage);
-  assert.equal(rows?.payload.name, "Bea");
-  assert.notEqual(rows?.draftId, "draft-sent");
+  await first;
+  const waited = await second;
+  assert.equal(posts, 1);
+  assert.equal(waited.status, "sent");
+  assert.equal(waited.message, EMPOWER_ALREADY_SENT_MESSAGE);
+  assert.equal(queuedDraftFor("rep-1", "door-1", storage), null);
+  assert.equal(storedEmpowerState("draft-sent", storage, "rep-1"), "sent");
 });
 
-test("an ambiguous in-flight send stays ambiguous while newer edits queue separately", async () => {
+test("an ambiguous in-flight send does not queue a second bump", async () => {
   resetEmpowerFlushForTests();
   const storage = memoryEmpowerStorage();
   let release: (response: Response) => void = () => {};
@@ -144,16 +150,44 @@ test("an ambiguous in-flight send stays ambiguous while newer edits queue separa
   await new Promise((resolve) => setTimeout(resolve, 0));
   const second = deliverEmpowerBump(payload({ draftId: "draft-amb", name: "Bea" }), deps);
   release(json(500));
-  const settled = await first;
-  await second;
-  assert.equal(settled.status, "ambiguous");
+  await first;
+  const waited = await second;
+  assert.equal(waited.message, EMPOWER_ALREADY_SENT_MESSAGE);
   assert.equal(posts, 1);
   const again = await deliverEmpowerBump(payload({ draftId: "draft-amb", name: "Ada" }), deps);
   assert.equal(again.status, "ambiguous");
   assert.equal(posts, 1);
-  const queued = queuedDraftFor("rep-1", "door-1", storage);
-  assert.equal(queued?.payload.name, "Bea");
-  assert.notEqual(queued?.draftId, "draft-amb");
+  assert.equal(queuedDraftFor("rep-1", "door-1", storage), null);
+});
+
+test("a rejection that keeps the form open can replace the same draft", async () => {
+  resetEmpowerFlushForTests();
+  const storage = memoryEmpowerStorage();
+  let release: (response: Response) => void = () => {};
+  const gate = new Promise<Response>((resolve) => { release = resolve; });
+  let posts = 0;
+  const deps = {
+    uid: "rep-1",
+    storage,
+    getToken: async () => "token",
+    post: async () => {
+      posts += 1;
+      return gate;
+    },
+    online: () => true,
+  };
+  const first = deliverEmpowerBump(payload({ draftId: "draft-bad", name: "Ada" }), deps);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const second = deliverEmpowerBump(payload({ draftId: "draft-bad", name: "Bea" }), deps);
+  release(json(400));
+  await first;
+  const waited = await second;
+  assert.equal(posts, 1);
+  assert.equal(waited.status, "invalid");
+  assert.equal(storedEmpowerState("draft-bad", storage, "rep-1"), "rejected");
+  const raw = storage.getItem("raydar.empowerBump.queue.v1.rep-1");
+  assert.match(String(raw), /Bea/);
+  assert.doesNotMatch(String(raw), /draft-other/);
 });
 
 test("sent, ambiguous, and rejected drafts are not reused", async () => {

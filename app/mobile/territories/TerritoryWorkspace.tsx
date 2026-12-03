@@ -45,8 +45,14 @@ import {
   initialAssignmentRep,
   initialTransferRep,
   inspectRep,
+  areaStaysUsable,
+  classifyAreaCheck,
   classifyStartOver,
+  closeDrawSheet,
   lockedRequestDecision,
+  newAreaOpens,
+  unconfirmedAreaCopy,
+  type AreaOp,
   createOfflineRetry,
   FINISH_POLL_CAP_MS,
   FINISH_PROD_POLL_MS,
@@ -69,6 +75,7 @@ import {
   parseFrozenBody,
   postUntilDone,
   toastLabel,
+  toastWhenPollEnds,
   UNDO_TOAST_MS,
   type UndoToastModel,
 } from './undoAction';
@@ -91,6 +98,16 @@ export type TerritoryRequest = <T = TerritoryData>(
   body?: Record<string, unknown>,
   options?: TerritoryRequestOptions,
 ) => Promise<T>;
+type HeldSave = {
+  key: string;
+  requestId: string;
+  scope: "draw" | "area";
+  areaId: string;
+  action: "create" | AreaOp;
+  targetUserId?: string;
+  name?: string;
+  body: Record<string, unknown>;
+};
 const NO_CANDIDATES: TerritoryReview["candidates"] = [];
 export default function TerritoryWorkspace({
   initialData,
@@ -132,12 +149,15 @@ export default function TerritoryWorkspace({
   const [transferPicker, setTransferPicker] = useState(0);
   const [slow, setSlow] = useState(false);
   const [offline, setOffline] = useState(false);
-  const [locked, setLocked] = useState(false);
+  const [drawLocked, setDrawLocked] = useState(false);
+  const [areaHold, setAreaHold] = useState<{ areaId: string; action: AreaOp; requestId: string } | null>(null);
   const [failedSave, setFailedSave] = useState(false);
   const [toast, setToast] = useState<UndoToastModel | null>(null);
   const [recents, setRecents] = useState<string[]>([]);
   const [bottomInset, setBottomInset] = useState(0);
-  const pending = useRef<{ key: string; requestId: string } | null>(null),
+  const drawOp = useRef<HeldSave | null>(null),
+    areaOp = useRef<HeldSave | null>(null),
+    inflightScope = useRef<"draw" | "area" | null>(null),
     lock = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const slowTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -239,13 +259,24 @@ export default function TerritoryWorkspace({
     } catch (e) {
       setCollapsed(false);
       const code = territoryErrorCode(e);
-      if (code !== "aborted") setFailedSave(true);
+      if (code !== "aborted" && inflightScope.current !== "area") setFailedSave(true);
       if (code === "offline" && !autoRetried.current) {
         offlineHit = true;
         offlineRetry.current.arm(() => run(fn));
       }
-      if (shouldLockAfterError(e) && pending.current) setLocked(true);
-      setError(e instanceof Error ? e.message : "Please try again.");
+      const sentDraw = shouldLockAfterError(e) && inflightScope.current === "draw" && drawOp.current;
+      const sentArea = shouldLockAfterError(e) && inflightScope.current === "area" && areaOp.current;
+      if (sentDraw) setDrawLocked(true);
+      if (sentArea && areaOp.current && areaOp.current.action !== "create") {
+        setAreaHold({
+          areaId: areaOp.current.areaId,
+          action: areaOp.current.action,
+          requestId: areaOp.current.requestId,
+        });
+      }
+      setError(sentArea && areaOp.current && areaOp.current.action !== "create"
+        ? unconfirmedAreaCopy(areaOp.current.action)
+        : e instanceof Error ? e.message : "Please try again.");
       if (e instanceof TerritoryAssignmentPaused) {
         setNotice("");
         setDialog(null);
@@ -275,7 +306,17 @@ export default function TerritoryWorkspace({
   }
   function start() {
     offlineRetry.current.abandon();
-    if (locked) return;
+    const hold = drawLocked
+      ? { scope: "draw" as const, requestId: drawOp.current?.requestId || "" }
+      : areaHold
+        ? { scope: "area" as const, requestId: areaHold.requestId, areaId: areaHold.areaId, action: areaHold.action }
+        : null;
+    if (!newAreaOpens(hold)) {
+      setMode("draw");
+      setCollapsed(false);
+      setReassigning(false);
+      return;
+    }
     setCollapsed(true);
     setBoundaryComplete(false);
     setSelected("");
@@ -286,35 +327,40 @@ export default function TerritoryWorkspace({
     setName("");
     setNameTouched(false);
     setRep(initialAssignmentRep({ repFilter, recipients, actorId: data.actor.id }));
-    setError("");
+    setError(areaHold ? unconfirmedAreaCopy(areaHold.action) : "");
     setMapError("");
     setOverlapId("");
     setNotice("");
-    setLocked(false);
+    setDrawLocked(false);
     setFailedSave(false);
     setReassigning(false);
-    pending.current = null;
+    drawOp.current = null;
   }
   function cancel() {
     offlineRetry.current.abandon();
-    if (locked) return;
+    if (closeDrawSheet(drawLocked) === "hide") {
+      setMode("list");
+      setCollapsed(false);
+      setReassigning(false);
+      return;
+    }
     setTerritoryPage(0);
     setCollapsed(false);
     setBoundaryComplete(false);
     setMode("list");
     setPoints([]);
     setReview(null);
-    setError("");
+    setError(areaHold ? unconfirmedAreaCopy(areaHold.action) : "");
     setMapError("");
     setOverlapId("");
-    setLocked(false);
+    setDrawLocked(false);
     setFailedSave(false);
     setReassigning(false);
-    pending.current = null;
+    drawOp.current = null;
   }
   function redraw(tool = drawingTool) {
     offlineRetry.current.abandon();
-    if (locked) return;
+    if (drawLocked) return;
     setDrawingTool(tool);
     setMode("draw");
     setBoundaryComplete(false);
@@ -324,10 +370,10 @@ export default function TerritoryWorkspace({
     setMapError("");
     setOverlapId("");
     setCollapsed(true);
-    pending.current = null;
+    drawOp.current = null;
   }
   function finishBoundary(next = points) {
-    if (locked || next.length < 3) return;
+    if (drawLocked || next.length < 3) return;
     const decision = decideBoundary(next, data.territories);
     setPoints(decision.points);
     if (!decision.ok) {
@@ -346,7 +392,7 @@ export default function TerritoryWorkspace({
     setCollapsed(false);
   }
   function addPoint(p: TerritoryPoint) {
-    if (locked || boundaryComplete || busy) return;
+    if (drawLocked || boundaryComplete || busy) return;
     if (drawingTool === "rectangle" && points.length === 1) {
       finishBoundary(rectangleCorners(points[0], p));
     } else
@@ -429,15 +475,41 @@ export default function TerritoryWorkspace({
     context?: { actorId: string; actedAt: string; previousOwnerId: string; repName: string; polygon: TerritoryPoint[]; targetId: string },
   ) {
     const key = JSON.stringify(body);
-    const decision = lockedRequestDecision(pending.current, locked, key);
+    const action: HeldSave["action"] = body.action === "archive"
+      ? "delete"
+      : body.action === "transfer"
+        ? "transfer"
+        : body.action === "rename"
+          ? "rename"
+          : "create";
+    const scope = action === "create" ? "draw" : "area";
+    const slot = scope === "draw" ? drawOp : areaOp;
+    const areaId = String(body.id || "");
+    if (scope === "area" && areaHold && areaHold.areaId !== areaId) {
+      throw new Error(unconfirmedAreaCopy(areaHold.action));
+    }
+    const held = scope === "draw" ? drawLocked : !!(areaHold && areaHold.areaId === areaId);
+    const decision = lockedRequestDecision(slot.current, held, key);
     if (decision === "blocked") {
-      throw new Error("This save already left the phone. Use Start over after it is confirmed.");
+      throw new Error(scope === "draw"
+        ? "This save already left the phone. Use Start over after it is confirmed."
+        : unconfirmedAreaCopy(action as AreaOp));
     }
     if (decision === "send-new") {
-      pending.current = { key, requestId: crypto.randomUUID() };
+      slot.current = {
+        key,
+        requestId: crypto.randomUUID(),
+        scope,
+        areaId,
+        action,
+        targetUserId: typeof body.userId === "string" ? body.userId : undefined,
+        name: typeof body.name === "string" ? body.name : undefined,
+        body,
+      };
     }
+    inflightScope.current = scope;
     if (!isDeviceOnline()) throw territoryFailure("offline");
-    const requestId = pending.current!.requestId;
+    const requestId = slot.current!.requestId;
     if (body.action === "create" || body.action === "transfer") {
       const outcome = await saveTerritoryAssignment(
         liveRequest,
@@ -461,7 +533,9 @@ export default function TerritoryWorkspace({
           onProgress: (progress) => {
             armSlow();
             setNotice(
-              `Assigning on this phone… ${progress.changed} pins saved. Keep this screen open. Your boundary is kept.`
+              body.action === "transfer"
+                ? `Reassigning on this phone… ${progress.changed} pins saved. Keep this screen open.`
+                : `Assigning on this phone… ${progress.changed} pins saved. Keep this screen open. Your boundary is kept.`
             );
           },
         }
@@ -474,7 +548,15 @@ export default function TerritoryWorkspace({
       if (body.action === "transfer" && repFilter) setRepFilter(String(body.userId));
       const savedId = outcome.id;
       const savedName = String(body.name || selectedArea?.name || "Area");
+      if (scope === "area") {
+        areaOp.current = null;
+        setAreaHold(null);
+      } else {
+        drawOp.current = null;
+        setDrawLocked(false);
+      }
       cancel();
+      setError("");
       setCollapsed(true);
       setSelected(savedId);
       let fresh = data;
@@ -512,7 +594,12 @@ export default function TerritoryWorkspace({
     const archivedName = selectedArea?.name || "Area";
     const archivedVersion = String(body.version || "");
     setDialog(null);
+    if (scope === "area") {
+      areaOp.current = null;
+      setAreaHold(null);
+    }
     cancel();
+    setError("");
     setCollapsed(true);
     setSelected(body.action === "archive" ? "" : result.id);
     let fresh = data;
@@ -597,10 +684,53 @@ export default function TerritoryWorkspace({
       }
     });
   }
+  async function checkHeld() {
+    const op = areaOp.current;
+    if (!op || op.action === "create" || lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    let decision: "clear" | "retry" = "retry";
+    try {
+      try {
+        const body = await request(undefined, { version: op.areaId });
+        decision = classifyAreaCheck({
+          ok: true,
+          body,
+          areaId: op.areaId,
+          action: op.action,
+          targetUserId: op.targetUserId,
+          name: op.name,
+        });
+      } catch (error) {
+        const status = error && typeof error === "object" && typeof (error as { status?: unknown }).status === "number"
+          ? (error as { status: number }).status
+          : undefined;
+        decision = classifyAreaCheck({
+          ok: false,
+          status,
+          code: territoryErrorCode(error),
+          areaId: op.areaId,
+          action: op.action,
+        });
+      }
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+    if (decision === "clear") {
+      areaOp.current = null;
+      setAreaHold(null);
+      setError("");
+      setFailedSave(false);
+      try { setData(await request()); } catch { /* Refresh still works from the header. */ }
+      return;
+    }
+    await userRun(() => mutate(op.body));
+  }
   async function startOver() {
-    const id = pending.current?.requestId;
+    const id = drawOp.current?.requestId;
     if (!id) {
-      setLocked(false);
+      setDrawLocked(false);
       setFailedSave(false);
       return;
     }
@@ -625,17 +755,18 @@ export default function TerritoryWorkspace({
         setMode("list");
         setBoundaryComplete(false);
         setCollapsed(true);
-        setLocked(false);
+        setDrawLocked(false);
         setFailedSave(false);
         setError("");
+        drawOp.current = null;
         try { setData(await request()); } catch { /* The saved area stays selected. */ }
       } else if (decision === "clear") {
-        pending.current = null;
-        setLocked(false);
+        drawOp.current = null;
+        setDrawLocked(false);
         setFailedSave(false);
         setError("");
       } else {
-        setLocked(true);
+        setDrawLocked(true);
         setError(START_OVER_UNCONFIRMED);
       }
     } finally {
@@ -657,24 +788,22 @@ export default function TerritoryWorkspace({
       });
       } catch(e) { try { await reload(); } catch {/* Keep failed items for retry. */} throw e; }
       setDeleteAll(false);
-      pending.current = null;
     });
   }
   function openEdit(kind: "rename" | "transfer" | "archive") {
+    if (selectedArea && !areaStaysUsable(areaHold ? { scope: "area", ...areaHold } : null, selectedArea.id)) return;
     setError("");
     if (kind === "transfer") {
       setEditValue(initialTransferRep());
       setReassigning(true);
       setDialog(null);
-      pending.current = null;
       return;
     }
     setEditValue(kind === "rename" ? selectedArea?.name || "" : selectedArea?.userId || "");
     setDialog(kind);
-    pending.current = null;
   }
   function onRecentRep(userId: string) {
-    if (locked || busy || offline) return;
+    if (drawLocked || busy || offline) return;
     const count = data.territories.length;
     const person = recipients.find((member) => member.id === userId);
     const nextName = nameTouched ? name : autoAreaName(person?.name || "Rep", count);
@@ -683,7 +812,7 @@ export default function TerritoryWorkspace({
     if (recentChipCommitsAssign(data.capabilities?.undo === true)) void assignTo(userId, nextName);
   }
   function onPickedRep(userId: string) {
-    if (locked || !userId) return;
+    if (drawLocked || !userId) return;
     setRep(userId);
     if (!nameTouched) {
       const person = recipients.find((member) => member.id === userId);
@@ -752,16 +881,29 @@ export default function TerritoryWorkspace({
     const tick = async () => {
       const elapsed = Date.now() - started;
       const plan = planFinishPoll({ elapsedMs: elapsed, fullListReads: fullListPolls.current, lastWasCheap });
-      if (stopped || plan.action === "stop" || elapsed > FINISH_POLL_CAP_MS) return;
+      if (stopped) return;
+      if (plan.action === "stop" || elapsed > FINISH_POLL_CAP_MS) {
+        const end = toastWhenPollEnds(false);
+        setToast((current) => current && current.undoRequestId === token ? {
+          ...current,
+          finishing: end.finishing,
+          canUndo: false,
+          label: end.label || current.label,
+          error: "",
+          expiresAt: Date.now() + UNDO_TOAST_MS,
+        } : current);
+        return;
+      }
       try {
         const body = await request(undefined, { version: id });
         lastWasCheap = isCheapVersionRead(body);
         if (!lastWasCheap) fullListPolls.current += 1;
         const probe = versionProbe(body, id);
         if (probe.assignmentDone !== false) {
+          const end = toastWhenPollEnds(true);
           setToast((current) => current && current.undoRequestId === token ? {
             ...current,
-            finishing: false,
+            finishing: end.finishing,
             expiresAt: Date.now() + UNDO_TOAST_MS,
           } : current);
           return;
@@ -774,7 +916,19 @@ export default function TerritoryWorkspace({
         fullListReads: fullListPolls.current,
         lastWasCheap,
       });
-      if (stopped || next.action === "stop") return;
+      if (stopped) return;
+      if (next.action === "stop") {
+        const end = toastWhenPollEnds(false);
+        setToast((current) => current && current.undoRequestId === token ? {
+          ...current,
+          finishing: end.finishing,
+          canUndo: false,
+          label: end.label || current.label,
+          error: "",
+          expiresAt: Date.now() + UNDO_TOAST_MS,
+        } : current);
+        return;
+      }
       timer = setTimeout(() => { void tick(); }, next.waitAfterMs);
     };
     const firstWait = planFinishPoll({ elapsedMs: 0, fullListReads: 0, lastWasCheap: false });
@@ -934,11 +1088,16 @@ export default function TerritoryWorkspace({
               : "Territory details"
           }
         >
-          {error && !(mode === "draw" && boundaryComplete) && (
+          {areaHold ? (
+            <div className="rt-alert" role="alert">
+              <p>{unconfirmedAreaCopy(areaHold.action)}</p>
+              <button type="button" onClick={() => { void checkHeld(); }} disabled={busy}>Check</button>
+            </div>
+          ) : error && !(mode === "draw" && boundaryComplete) ? (
             <div className="rt-alert" role="alert">
               {error}
             </div>
-          )}
+          ) : null}
           {!data.capabilities?.pagedAssignments && <p className="rt-help">A company server update is needed for large territory assignments and resumable saves. Existing territory tools remain available.</p>}
           {notice && (
             <div className="rt-success" role="status">
@@ -1041,13 +1200,13 @@ export default function TerritoryWorkspace({
                     }}>Retry assignment</button>
                   </div>}
                   <div className="rt-row-actions">
-                    <button onClick={() => openEdit("rename")} disabled={busy || !!selectedArea.assignment && !selectedArea.assignment.done}>
+                    <button onClick={() => openEdit("rename")} disabled={busy || areaHold?.areaId === selectedArea.id || !!selectedArea.assignment && !selectedArea.assignment.done}>
                       <Pencil size={15} />
                       Rename
                     </button>
                     <button
                       onClick={() => openEdit("transfer")}
-                      disabled={busy || !!selectedArea.assignment && !selectedArea.assignment.done}
+                      disabled={busy || areaHold?.areaId === selectedArea.id || !!selectedArea.assignment && !selectedArea.assignment.done}
                     >
                       <ArrowRight size={15} />
                       Reassign
@@ -1065,7 +1224,7 @@ export default function TerritoryWorkspace({
                           context,
                         ));
                       }}
-                      disabled={busy}
+                      disabled={busy || areaHold?.areaId === selectedArea.id}
                     >
                       Delete territory
                     </button>
@@ -1078,9 +1237,9 @@ export default function TerritoryWorkspace({
                         recents={visibleRecentChips}
                         filterChip={filterChip}
                         selectedId=""
-                        disabled={busy || offline || locked}
+                        disabled={busy || offline || !!(selectedArea && areaHold?.areaId === selectedArea.id)}
                         onSelect={(id) => {
-                          if (!selectedArea || id === selectedArea.userId || locked) return;
+                          if (!selectedArea || id === selectedArea.userId || areaHold?.areaId === selectedArea.id) return;
                           const context = capturedContext(id, selectedArea.userId);
                           void userRun(() => mutate({
                             action: "transfer",
@@ -1098,9 +1257,9 @@ export default function TerritoryWorkspace({
                           options={repOptions}
                           recent={visibleRecentIds}
                           signalOpen={transferPicker}
-                          disabled={busy || locked}
+                          disabled={busy || areaHold?.areaId === selectedArea?.id}
                           onChange={(id) => {
-                            if (!selectedArea || !id || id === selectedArea.userId) return;
+                            if (!selectedArea || !id || id === selectedArea.userId || areaHold?.areaId === selectedArea.id) return;
                             const context = capturedContext(id, selectedArea.userId);
                             void userRun(() => mutate({
                               action: "transfer",
@@ -1226,7 +1385,7 @@ export default function TerritoryWorkspace({
                       onClick={() =>
                         boundaryComplete ? redraw() : setCollapsed(true)
                       }
-                      disabled={busy || locked}
+                      disabled={busy || drawLocked}
                     >
                       {boundaryComplete ? "Redraw boundary" : "Open full map"}
                     </button>
@@ -1237,7 +1396,7 @@ export default function TerritoryWorkspace({
                         recents={visibleRecentChips}
                         filterChip={filterChip}
                         selectedId={rep}
-                        disabled={busy || locked || offline}
+                        disabled={busy || drawLocked || offline}
                         onSelect={onRecentRep}
                         onBrowse={() => setPickerSignal((value) => value + 1)}
                       />
@@ -1249,7 +1408,7 @@ export default function TerritoryWorkspace({
                           recent={visibleRecentIds}
                           signalOpen={pickerSignal}
                           onChange={onPickedRep}
-                          disabled={busy || locked}
+                          disabled={busy || drawLocked}
                         />
                       </div>
                       <div className="rt-form">
@@ -1263,7 +1422,7 @@ export default function TerritoryWorkspace({
                               setNameTouched(true);
                               setName(event.target.value);
                             }}
-                            disabled={busy || locked}
+                            disabled={busy || drawLocked}
                           />
                         </label>
                       </div>
@@ -1283,7 +1442,7 @@ export default function TerritoryWorkspace({
                           })}
                           {busy ? null : <ArrowRight size={18} />}
                         </button>
-                        {locked ? (
+                        {drawLocked ? (
                           <button type="button" className="rt-secondary" onClick={() => { void startOver(); }}>
                             Start over
                           </button>

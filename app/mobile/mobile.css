@@ -1968,7 +1968,7 @@ html[data-native] .raydar-mobile .rt-shell { height: var(--app-height); padding-
 .rt-assign-bar { position:sticky; bottom:0; z-index:2; display:flex; flex-direction:column; gap:8px; padding-top:8px; padding-bottom:env(safe-area-inset-bottom); background:#FFFCF5; }
 .rt-assign { min-height:52px; width:100%; }
 .rt-secondary { min-height:44px; background:#EBF1F5; color:#304B5E; border:1px solid #B3C9D8; border-radius:12px; }
-.rt-danger { background:#B3261E; color:#fff; border-color:#B3261E; min-height:48px; }
+.raydar-mobile .rt-shell button.rt-danger { background:#B3261E; color:#fff; border-color:#B3261E; min-height:48px; }
 .rt-still { display:flex; flex-direction:column; gap:8px; }
 .rt-still p { margin:0; font-size:15px; color:#304B5E; }
 .rt-still button { min-height:44px; }
