@@ -52,6 +52,8 @@ import {
   closeDrawSheet,
   lockedRequestDecision,
   newAreaOpens,
+  AREA_GONE_MESSAGE,
+  RENAMED_NOTICE,
   unconfirmedAreaCopy,
   type AreaOp,
   createOfflineRetry,
@@ -286,6 +288,8 @@ export default function TerritoryWorkspace({
           ...prev,
           [sentOp.areaId]: { areaId: sentOp.areaId, action, requestId: sentOp.requestId },
         }));
+        setDialog(null);
+        setReassigning(false);
       }
       if (!sentArea) setError(e instanceof Error ? e.message : "Please try again.");
       if (e instanceof TerritoryAssignmentPaused) {
@@ -481,6 +485,48 @@ export default function TerritoryWorkspace({
       refreshOnly: false,
     });
   }
+  async function finishAreaSave(input: {
+    areaId: string;
+    action: AreaOp;
+    name: string;
+    version: string;
+    changed: number;
+    finishing: boolean;
+    operationId: string;
+    context?: SaveContext;
+    selectId: string;
+  }) {
+    dropAreaHold(input.areaId);
+    setDialog(null);
+    setReassigning(false);
+    setError("");
+    setFailedSave(false);
+    setMode("list");
+    setCollapsed(true);
+    setSelected(input.selectId);
+    let fresh = data;
+    try {
+      fresh = await request();
+      setData(fresh);
+    } catch {
+      setError("Saved successfully, but the list could not refresh. Tap Refresh to see the saved territory.");
+    }
+    if (input.action === "rename") {
+      setNotice(RENAMED_NOTICE);
+      return;
+    }
+    if (input.context) {
+      const area = fresh.territories.find((item) => item.id === input.areaId);
+      publishToast(input.action, input.context, {
+        id: input.areaId,
+        name: area?.name || input.name,
+        changed: input.changed,
+        version: area?.version || input.version,
+        finishing: input.finishing,
+        operationId: input.operationId,
+      }, fresh.capabilities || data.capabilities);
+    }
+  }
   async function mutate(
     body: Record<string, unknown>,
     context?: { actorId: string; actedAt: string; previousOwnerId: string; repName: string; polygon: TerritoryPoint[]; targetId: string },
@@ -561,6 +607,20 @@ export default function TerritoryWorkspace({
       if (body.action === "transfer" && repFilter) setRepFilter(String(body.userId));
       const savedId = outcome.id;
       const savedName = String(body.name || selectedArea?.name || "Area");
+      if (scope === "area" && action === "transfer") {
+        await finishAreaSave({
+          areaId,
+          action,
+          name: savedName,
+          version: String(body.version || ""),
+          changed: outcome.changed,
+          finishing: false,
+          operationId: requestId,
+          context,
+          selectId: savedId,
+        });
+        return;
+      }
       if (scope === "area") dropAreaHold(areaId);
       else {
         drawOp.current = null;
@@ -582,7 +642,7 @@ export default function TerritoryWorkspace({
       const area = fresh.territories.find((item) => item.id === savedId);
       if (context) {
         publishToast(
-          body.action === "create" ? "create" : "transfer",
+          "create",
           context,
           {
             id: savedId,
@@ -601,36 +661,23 @@ export default function TerritoryWorkspace({
       ...body,
       requestId,
     });
-    const archivedId = String(body.id || result.id || "");
-    const archivedName = selectedArea?.name || "Area";
-    const archivedVersion = String(body.version || "");
-    setDialog(null);
-    if (scope === "area") dropAreaHold(areaId);
-    cancel();
-    setError("");
-    setCollapsed(true);
-    setSelected(body.action === "archive" ? "" : result.id);
-    let fresh = data;
-    try {
-      fresh = await liveRequest();
-      setData(fresh);
-    } catch {
-      setError(
-        "Saved successfully, but the list could not refresh. Tap Refresh to see the saved territory."
-      );
-    }
-    if (body.action === "archive" && context) {
-      publishToast("delete", { ...context, previousOwnerId: context.previousOwnerId || selectedArea?.userId || "" }, {
-        id: archivedId,
-        name: archivedName,
+    if (action === "delete" || action === "rename") {
+      await finishAreaSave({
+        areaId,
+        action,
+        name: selectedArea?.name || "Area",
+        version: String(body.version || ""),
         changed: 0,
-        version: archivedVersion,
         finishing: false,
         operationId: requestId,
-      }, fresh.capabilities || data.capabilities);
+        context: context
+          ? { ...context, previousOwnerId: context.previousOwnerId || selectedArea?.userId || "" }
+          : undefined,
+        selectId: action === "delete" ? "" : String(result.id || areaId),
+      });
       return;
     }
-    setNotice(body.action === "rename" ? "Territory renamed." : "Saved.");
+    setNotice("Saved.");
   }
   async function performUndo(source?: UndoToastModel) {
     const current = source ?? toast;
@@ -725,25 +772,26 @@ export default function TerritoryWorkspace({
       lock.current = false;
       setBusy(false);
     }
-    if (decision === "saved" || decision === "missing") {
-      const saved = decision === "saved";
-      const ctx = op.context;
-      const kind = op.action;
-      const savedName = op.areaName;
+    if (decision === "missing" && (op.action === "transfer" || op.action === "rename")) {
       dropAreaHold(op.areaId);
-      setError("");
-      setFailedSave(false);
-      if (saved && ctx && (kind === "transfer" || kind === "delete")) {
-        publishToast(kind, ctx, {
-          id: op.areaId,
-          name: savedName,
-          changed: 0,
-          version: op.body.version ? String(op.body.version) : "",
-          finishing: false,
-          operationId: op.requestId,
-        }, data.capabilities);
-      }
-      try { setData(await request()); } catch { /* Refresh still works from the header. */ }
+      setDialog(null);
+      setReassigning(false);
+      setCollapsed(true);
+      setError(AREA_GONE_MESSAGE);
+      return;
+    }
+    if (decision === "saved" || decision === "missing") {
+      await finishAreaSave({
+        areaId: op.areaId,
+        action: op.action,
+        name: op.areaName,
+        version: op.body.version ? String(op.body.version) : "",
+        changed: 0,
+        finishing: false,
+        operationId: op.requestId,
+        context: op.context,
+        selectId: op.action === "delete" ? "" : op.areaId,
+      });
       return;
     }
     await userRun(() => mutate(op.body, op.context));
@@ -1198,7 +1246,7 @@ export default function TerritoryWorkspace({
                     {selectedArea.leadCount ?? selectedArea.leadIds.length}{" "}
                     assigned pins at last save
                   </p>
-                  {savePanelChrome({
+                  {!dialog && savePanelChrome({
                     slow,
                     busy,
                     heldAction: areaHolds[selectedArea.id]?.action ?? null,

@@ -77,6 +77,9 @@ export function unconfirmedAreaCopy(action: AreaOp): string {
   return "Couldn't confirm the rename.";
 }
 
+export const AREA_GONE_MESSAGE = "That area no longer exists.";
+export const RENAMED_NOTICE = "Territory renamed.";
+
 export type ScreenHold =
   | { scope: "draw"; requestId: string }
   | { scope: "area"; requestId: string; areaId: string; action: AreaOp }
