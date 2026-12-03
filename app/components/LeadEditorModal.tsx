@@ -21,9 +21,14 @@ import { getAdminSettingsAsync } from '@/app/utils/adminSettings';
 import { cachedTerritoryIds } from '@/app/hooks/useTeamAreasOverlay';
 import { auth } from '@/app/utils/firebase';
 import {
+  DEMO_SCHEDULING_MANAGER_NOTE,
   SCHEDULING_MANAGER_NO_NUMBER_NOTE,
+  isDemoOrTestAccount,
   schedulingManagerTelHref,
 } from '@/app/utils/schedulingManagerTel';
+import SchedulingManagerCallPrompt, {
+  shouldOpenSchedulingCallPrompt,
+} from '@/app/components/SchedulingManagerCallPrompt';
 import {
   AMBIGUOUS_SEND_MESSAGE,
   SIGN_IN_AGAIN_MESSAGE,
@@ -68,6 +73,7 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
   const [isSaving, setIsSaving] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [infoSent, setInfoSent] = useState(false);
+  const [showCallPrompt, setShowCallPrompt] = useState(false);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [sendNotice, setSendNotice] = useState<string | null>(null);
   const [notesNotice, setNotesNotice] = useState<string | null>(null);
@@ -328,6 +334,7 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
               delivered = true;
               sendIntents.current.complete();
               setInfoSent(true);
+              if (shouldOpenSchedulingCallPrompt('ok')) setShowCallPrompt(true);
               void onInfoSent?.().catch(() => {});
               return;
             }
@@ -594,7 +601,11 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
                 {/* Step 2: Call link (only shows after send).
                     Native tel: keeps the iOS user gesture; do not await before navigation.
                     It only opens the dialer, pre-filled. It never places the call. */}
-                {schedulingManagerTel ? (
+                {isDemoOrTestAccount(signedInRep || currentUser) ? (
+                  <p role="status" data-testid="scheduling-demo-note" className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-900 text-center">
+                    {DEMO_SCHEDULING_MANAGER_NOTE}
+                  </p>
+                ) : schedulingManagerTel ? (
                   <a
                     href={schedulingManagerTel}
                     onClick={() => {
@@ -619,6 +630,17 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
           </div>
         </div>
       </div>
+      <SchedulingManagerCallPrompt
+        open={showCallPrompt}
+        isDemo={isDemoOrTestAccount(signedInRep || currentUser)}
+        onClose={() => setShowCallPrompt(false)}
+        onDialed={() => {
+          setTimeout(() => {
+            if (savedFormRef.current) onSave();
+            else onClose();
+          }, 500);
+        }}
+      />
     </>
   );
 }
