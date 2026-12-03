@@ -18,6 +18,7 @@ import { formatTimeEST } from '@/app/utils/timezone';
 import { colorForTerritory, shouldRenderTerritoryOverlay, type TeamAreaMember } from '@/app/utils/teamAreas';
 import { isProximityRequired, PROXIMITY_MAX_DISTANCE_METERS } from '@/app/utils/proximityEnforcement';
 import { isAppointmentSetOrSoldLead, pastPinPopupLines } from '@/app/utils/historicalTerritoryPins';
+import { SHEET_PANEL_SELECTOR, sheetReservePx, outlineFullyVisibleAboveSheet, clampedBottomPadding } from '@/app/utils/pendingOutlineFit';
 import { EXP_GO_BACK, effectiveOwner, isExpiredGoBack, ownerDisplayColor } from '@/app/utils/effectiveOwner';
 import { useFieldOwnership } from '@/app/utils/useFieldOwnership';
 import { confirmForeignTerritory } from '@/app/utils/confirmForeignTerritory';
@@ -1138,20 +1139,72 @@ export default function LeadMap({
     if (!map || !isClient) return;
     outlineLayerRef.current?.remove();
     outlineLayerRef.current = null;
-    if (pendingOutline && pendingOutline.length >= 3) {
-      outlineLayerRef.current = L.polygon(pendingOutline.map(p => [p.lat, p.lng] as [number, number]), { color: '#8b5cf6', fillColor: '#8b5cf6', fillOpacity: 0.25, weight: 3, dashArray: '8 6', interactive: false }).addTo(map);
-      // Keep the just-drawn outline in the visible map above the assign sheet (48vh on small screens).
-      const sheetPx = typeof window !== 'undefined' && window.innerWidth < 640
-        ? Math.round(window.innerHeight * 0.50)
-        : 96;
-      map.fitBounds(L.latLngBounds(pendingOutline.map(p => [p.lat, p.lng] as [number, number])), {
-        paddingTopLeft: [32, 24],
-        paddingBottomRight: [32, sheetPx],
-        animate: false,
-        maxZoom: 18,
-      });
+    if (!(pendingOutline && pendingOutline.length >= 3)) {
+      return () => { outlineLayerRef.current?.remove(); outlineLayerRef.current = null; };
     }
-    return () => { outlineLayerRef.current?.remove(); outlineLayerRef.current = null; };
+
+    const layer = L.polygon(pendingOutline.map(p => [p.lat, p.lng] as [number, number]), { color: '#8b5cf6', fillColor: '#8b5cf6', fillOpacity: 0.25, weight: 3, dashArray: '8 6', interactive: false }).addTo(map);
+    outlineLayerRef.current = layer;
+
+    // Measure the real sheet height at every width and only re-fit when the outline is
+    // not already fully visible above it — a 96px desktop pad hid the shape under a 450–600px sheet.
+    let cancelled = false;
+    let poll = 0;
+    let ro: ResizeObserver | null = null;
+    const panel = () => document.querySelector(SHEET_PANEL_SELECTOR) as HTMLElement | null;
+    const bounds = L.latLngBounds(pendingOutline.map(p => [p.lat, p.lng] as [number, number]));
+
+    const outlineBox = () => {
+      const mapRect = map.getContainer().getBoundingClientRect();
+      const sw = map.latLngToContainerPoint(bounds.getSouthWest());
+      const ne = map.latLngToContainerPoint(bounds.getNorthEast());
+      return {
+        top: mapRect.top + Math.min(ne.y, sw.y),
+        bottom: mapRect.top + Math.max(ne.y, sw.y),
+        mapTop: mapRect.top,
+      };
+    };
+
+    const fitIfNeeded = () => {
+      if (cancelled) return;
+      const el = panel();
+      if (el) {
+        const sheet = el.getBoundingClientRect();
+        const box = outlineBox();
+        if (outlineFullyVisibleAboveSheet(box, sheet.top, box.mapTop)) return;
+      }
+      const measured = el ? el.getBoundingClientRect().height : null;
+      const reserve = sheetReservePx(measured, window.innerWidth, window.innerHeight) + 12;
+      const bottom = clampedBottomPadding(reserve, map.getSize().y);
+      map.fitBounds(bounds, {
+        paddingTopLeft: [32, 24],
+        paddingBottomRight: [32, bottom],
+        animate: false,
+        // Do not zoom in; pan or zoom out only, so a visible outline does not jump to fill the slot.
+        maxZoom: map.getZoom(),
+      });
+    };
+
+    const attach = () => {
+      if (cancelled) return;
+      const el = panel();
+      if (!el) {
+        poll = window.setTimeout(attach, 16);
+        return;
+      }
+      ro = new ResizeObserver(() => fitIfNeeded());
+      ro.observe(el);
+      fitIfNeeded();
+    };
+    attach();
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(poll);
+      ro?.disconnect();
+      layer.remove();
+      if (outlineLayerRef.current === layer) outlineLayerRef.current = null;
+    };
   }, [pendingOutline, isClient]);
 
   // Named FMA location pins — only while the field toggle is on

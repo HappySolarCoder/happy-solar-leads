@@ -8,8 +8,9 @@ import { buildLeadEditorPatch } from '@/app/utils/leadEditorPatch';
 import { useSlowSaveAlert } from '@/app/utils/useSlowSaveAlert';
 import { updateLeadAsync, invalidateLeadsCache } from '@/app/utils/storage';
 import { getAdminSettingsAsync } from '@/app/utils/adminSettings';
+import { getCurrentAuthUser } from '@/app/utils/auth';
 import { postDiscordNotification, readNotificationError } from '@/app/utils/notificationsClient';
-import { schedulingManagerTelHref } from '@/app/utils/schedulingManagerTel';
+import { isDemoOrTestAccount, schedulingManagerCallState } from '@/app/utils/schedulingManagerTel';
 
 interface LeadEditorModalProps {
   lead: Lead;
@@ -36,18 +37,28 @@ export default function LeadEditorModal({ lead, onClose, onSave }: LeadEditorMod
   // Cached before the call tap. Reading this during the click must not await.
   // Empty until settings load — never fall back to a hard-coded number.
   const [schedulingManagerPhone, setSchedulingManagerPhone] = useState('');
+  const [isDemoAccount, setIsDemoAccount] = useState(false);
+  const [callInfoReady, setCallInfoReady] = useState(false);
 
-  // Load the scheduling-manager phone when the modal mounts.
+  // Load the signed-in account flags and (for real accounts) the scheduling-manager phone.
+  // Demo/TEST accounts cannot read adminSettings under the live rules; they get a deliberate demo note.
   useEffect(() => {
     let cancelled = false;
 
-    async function loadSchedulingManagerPhone() {
-      const settings = await getAdminSettingsAsync();
-      const phone = settings?.schedulingManagerPhone?.trim();
-      if (!cancelled && phone) setSchedulingManagerPhone(phone);
+    async function loadCallInfo() {
+      const user = await getCurrentAuthUser();
+      if (cancelled) return;
+      const demo = isDemoOrTestAccount(user);
+      setIsDemoAccount(demo);
+      if (!demo) {
+        const settings = await getAdminSettingsAsync();
+        const phone = settings?.schedulingManagerPhone?.trim();
+        if (!cancelled && phone) setSchedulingManagerPhone(phone);
+      }
+      if (!cancelled) setCallInfoReady(true);
     }
 
-    loadSchedulingManagerPhone();
+    loadCallInfo();
 
     return () => {
       cancelled = true;
@@ -151,7 +162,7 @@ export default function LeadEditorModal({ lead, onClose, onSave }: LeadEditorMod
     }
   };
 
-  const schedulingManagerTel = schedulingManagerTelHref(schedulingManagerPhone);
+  const schedulingCall = schedulingManagerCallState({ ready: callInfoReady, isDemo: isDemoAccount, phone: schedulingManagerPhone });
 
   return (
     <>
@@ -369,9 +380,14 @@ export default function LeadEditorModal({ lead, onClose, onSave }: LeadEditorMod
 
                 {/* Step 2: Call link (only shows after send, and only when a number is set).
                     Native tel: keeps the iOS user gesture; do not await before navigation. */}
-                {schedulingManagerTel ? (
+                {schedulingCall.kind === 'demo' && (
+                  <p className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-900 text-center" role="status" data-testid="scheduling-demo-note">
+                    {schedulingCall.message}
+                  </p>
+                )}
+                {schedulingCall.kind === 'call' && (
                   <a
-                    href={schedulingManagerTel}
+                    href={schedulingCall.href}
                     onClick={() => {
                       setTimeout(() => {
                         onClose();
@@ -382,9 +398,10 @@ export default function LeadEditorModal({ lead, onClose, onSave }: LeadEditorMod
                     <Phone className="w-5 h-5" />
                     Call Scheduling Manager
                   </a>
-                ) : (
+                )}
+                {schedulingCall.kind === 'unset' && (
                   <p className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-900 text-center" role="status">
-                    Scheduling Manager number not set, ask an admin.
+                    {schedulingCall.message}
                   </p>
                 )}
               </>
