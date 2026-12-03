@@ -25,16 +25,25 @@ describe('firestore.indexes.json is additive over the live indexes', () => {
     const missing = LIVE.filter((i) => !have.has(key(i))).map(key);
     assert.deepEqual(missing, []);
   });
-  it('has no duplicates and adds exactly the 3 main indexes live lacks plus the 2 territoryRequests indexes', () => {
+  it('has no duplicates and adds the 2 composite indexes live lacks plus the 2 territoryRequests indexes', () => {
     assert.equal(have.size, FILE.indexes.length);
     const liveKeys = new Set(LIVE.map(key));
     const added = FILE.indexes.filter((i) => !liveKeys.has(key(i))).map((i) => `${i.collectionGroup}:${i.fields.map((f) => `${f.fieldPath} ${f.order ?? f.arrayConfig}`).join(',')}`).sort();
+    // leads(lat ASC) is deliberately excluded: it is a single-field composite, and the
+    // Firestore API rejects those with "not necessary, use single field index controls".
+    // Charles deployed without it on 2026-12-02. Automatic single-field indexes already cover lat.
     assert.deepEqual(added, [
       'fieldSyncReports:reasonCode ASCENDING,createdAt DESCENDING',
       'leads:claimedBy ASCENDING,createdAt DESCENDING',
-      'leads:lat ASCENDING',
       'territoryRequests:requesterUid ASCENDING,createdAt DESCENDING',
       'territoryRequests:status ASCENDING,createdAt DESCENDING',
     ]);
+  });
+
+  it('has no single-field composite entries the API would reject the same way', () => {
+    const singles = FILE.indexes
+      .filter((i) => i.fields.filter((f) => f.fieldPath !== '__name__').length <= 1)
+      .map((i) => `${i.collectionGroup}:${i.fields.map((f) => `${f.fieldPath} ${f.order ?? f.arrayConfig}`).join(',')}`);
+    assert.deepEqual(singles, []);
   });
 });
