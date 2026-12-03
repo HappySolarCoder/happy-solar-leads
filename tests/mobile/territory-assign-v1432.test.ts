@@ -314,7 +314,7 @@ test("undo bodies stay frozen and create or delete undo follows the capability f
   assert.equal(deleteNeedsConfirm(true), false);
   assert.equal(toastLabel("create", "Elm Grove", "Sam Ruiz", 312), "Elm Grove assigned to Sam Ruiz · 312 pins");
   assert.equal(toastLabel("transfer", "Maple Street North", "Jordan Lee", 0), "Maple Street North moved to Jordan Lee");
-  assert.equal(toastLabel("delete", "Parkside West", "Taylor", 0), "Parkside West deleted · pin history kept");
+  assert.equal(toastLabel("delete", "Parkside West", "Taylor", 0), "Parkside West deleted\u00A0· pin history kept");
   const changed = classifyUndoError(Object.assign(new Error("changed"), { status: 409, code: "stale_version" }));
   assert.equal(changed.removeUndo, true);
   assert.match(changed.message, /Something changed/);

@@ -1766,7 +1766,7 @@
 .raydar-mobile .rt-map-section{min-height:0;position:relative}.raydar-mobile .rt-map-wrap,.raydar-mobile .rt-map{width:100%;height:100%;position:relative;background:#ebf1f5}.raydar-mobile .rt-map{z-index:0}.raydar-mobile .rt-drawing .rt-map{cursor:crosshair}
 .raydar-mobile .rt-map-actions{position:absolute;z-index:500;top:12px;right:12px;display:flex;gap:7px}.raydar-mobile .rt-map-actions button{box-shadow:0 3px 12px #304b5e18}
 .raydar-mobile .rt-north{position:absolute;top:116px;left:13px;z-index:400;background:#fffcf5ed;padding:8px;border-radius:9px;font-size:12px;font-weight:750}
-.raydar-mobile .rt-map-hint,.raydar-mobile .rt-map-message{position:absolute;bottom:26px;left:16px;right:16px;margin:auto;max-width:420px;z-index:450;background:#fffcf5ee;border:1px solid #dce5e9;box-shadow:0 4px 18px #304b5e16;padding:9px 13px;border-radius:12px;font-size:12px;text-align:center;pointer-events:none}
+.raydar-mobile .rt-map-hint,.raydar-mobile .rt-map-message{position:absolute;bottom:26px;left:16px;right:16px;margin:auto;max-width:420px;z-index:450;background:#fffcf5ee;border:1px solid #dce5e9;box-shadow:0 4px 18px #304b5e16;padding:9px 13px;border-radius:12px;font-size:12px;text-align:center;pointer-events:auto}
 .raydar-mobile .rt-map-message{bottom:70px}.raydar-mobile .rt-corner{font-size:10px;padding:1px 4px;color:#304b5e;box-shadow:none}
 .raydar-mobile .rt-panel{padding:22px;overflow:auto;border-left:1px solid #dce5e9;padding-bottom:calc(22px + env(safe-area-inset-bottom))}
 .raydar-mobile .rt-panel-heading{display:flex;gap:12px;align-items:center;justify-content:space-between;margin-bottom:16px}.raydar-mobile .rt-panel h2{font-size:20px;line-height:1.25;font-weight:750;margin:0 0 4px}.raydar-mobile .rt-panel-heading p{font-size:12px;color:#617382;margin:0}
@@ -2008,29 +2008,21 @@ html[data-native] .raydar-mobile .rt-shell { height: var(--app-height); padding-
 .rm-person-recent > p { margin:8px 10px 0; font-size:13px; font-weight:700; color:#617382; }
 button.rm-bloom-row { width:100%; border:0; background:transparent; color:inherit; font:inherit; text-align:left; cursor:pointer; }
 
-/* Phone: the toast sits above the sheet, collapsed or open. The 52px handle height is --rt-sheet-collapsed. */
+/* Phone: one measured anchor. --rt-toast-bottom is the distance from the shell bottom to 12px above the visible bottom stack. */
 @media (max-width: 900px) {
-  .raydar-mobile { --rt-sheet-collapsed: 52px; --rt-header-h: 68px; --rt-shell-pad: env(safe-area-inset-top, 0px); }
+  .raydar-mobile { --rt-sheet-collapsed: 52px; }
   .raydar-mobile .rt-shell { position: relative; }
   .raydar-mobile .rt-undo {
     z-index: 660;
-    bottom: calc(var(--rt-sheet-collapsed) + 12px + env(safe-area-inset-bottom, 0px));
+    bottom: var(--rt-toast-bottom, 16px);
   }
-  .raydar-mobile .rt-body:not(.rt-details-collapsed) ~ .rt-undo {
-    bottom: calc(0.56 * (100% - var(--rt-header-h) - var(--rt-shell-pad)) + 12px + env(safe-area-inset-bottom, 0px));
+  .raydar-mobile .rt-shell[data-toast-slot="top"] .rt-undo {
+    bottom: auto;
+    top: var(--rt-toast-top, 72px);
   }
-  .raydar-mobile .rt-shell[data-drawing] .rt-body.rt-details-collapsed ~ .rt-undo {
-    bottom: calc(var(--rt-sheet-collapsed) + 12px + var(--rt-draw-tools-h, 0px) + 12px + env(safe-area-inset-bottom, 0px));
-  }
-}
-@media (max-width: 390px) and (max-height: 700px) {
-  .raydar-mobile .rt-body:not(.rt-details-collapsed) ~ .rt-undo {
-    left: 84px;
-    width: calc(100% - 96px);
+  .raydar-mobile .rt-shell[data-toast-dodge="north"] .rt-undo {
+    left: var(--rt-toast-left, 84px);
+    width: calc(100% - var(--rt-toast-left, 84px) - 12px);
     transform: none;
   }
 }
-@media (max-width: 760px) {
-  .raydar-mobile { --rt-header-h: 60px; }
-}
-html[data-native] .raydar-mobile { --rt-shell-pad: 0px; }

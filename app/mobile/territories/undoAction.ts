@@ -53,7 +53,7 @@ export function toastLabel(kind: UndoKind, name: string, rep: string, pins: numb
     return `${name} assigned to ${rep} · ${pins} pins`;
   }
   if (kind === "transfer") return `${name} moved to ${rep}`;
-  return `${name} deleted · pin history kept`;
+  return `${name} deleted\u00A0· pin history kept`;
 }
 
 export function canUndoAction(kind: UndoKind, capabilities: { undo?: boolean; restore?: boolean } | undefined) {

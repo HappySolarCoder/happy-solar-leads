@@ -87,6 +87,7 @@ import {
 } from './undoAction';
 import RepStrip from './_components/RepStrip';
 import UndoToast from './_components/UndoToast';
+import { placeTerritoryToast } from './toastAnchor';
 const TerritoryMap = dynamic(() => import("./TerritoryMap"), {
   ssr: false,
   loading: () => (
@@ -951,26 +952,43 @@ export default function TerritoryWorkspace({
   useEffect(() => {
     const shell = document.querySelector(".rt-shell");
     if (!(shell instanceof HTMLElement)) return;
-    const drawing = mode === "draw" && !boundaryComplete;
-    if (drawing) shell.dataset.drawing = "1";
-    else delete shell.dataset.drawing;
-    const panel = shell.querySelector(".rt-map-drawing-tools");
-    if (!(panel instanceof HTMLElement)) {
-      shell.style.removeProperty("--rt-draw-tools-h");
-      return;
-    }
-    const apply = () => {
-      shell.style.setProperty("--rt-draw-tools-h", `${Math.ceil(panel.getBoundingClientRect().height)}px`);
+    let frame = 0;
+    let later = 0;
+    let laterStill = 0;
+    const raf = window.requestAnimationFrame?.bind(window) ?? ((fn: () => void) => window.setTimeout(fn, 16));
+    const caf = window.cancelAnimationFrame?.bind(window) ?? ((id: number) => window.clearTimeout(id));
+    const apply = () => { try { placeTerritoryToast(shell); } catch { /* The shell is not laid out yet. */ } };
+    const schedule = () => {
+      caf(frame);
+      frame = raf(apply);
+      window.clearTimeout(later);
+      window.clearTimeout(laterStill);
+      later = window.setTimeout(apply, 320);
+      laterStill = window.setTimeout(apply, 700);
     };
-    apply();
-    const observer = new ResizeObserver(apply);
-    observer.observe(panel);
+    schedule();
+    const observer = new ResizeObserver(schedule);
+    const watch = () => {
+      observer.observe(shell);
+      for (const node of shell.querySelectorAll(".rt-sheet, .rt-map-drawing-tools, .rt-map-hint, .rt-map-message, .rt-header, .rt-edit-corner")) {
+        if (node instanceof HTMLElement) observer.observe(node);
+      }
+    };
+    watch();
+    const mutations = new MutationObserver(() => { watch(); schedule(); });
+    mutations.observe(shell, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "hidden", "style"] });
+    shell.addEventListener("transitionend", schedule);
+    window.addEventListener("resize", schedule);
     return () => {
+      caf(frame);
+      window.clearTimeout(later);
+      window.clearTimeout(laterStill);
       observer.disconnect();
-      shell.style.removeProperty("--rt-draw-tools-h");
-      delete shell.dataset.drawing;
+      mutations.disconnect();
+      shell.removeEventListener("transitionend", schedule);
+      window.removeEventListener("resize", schedule);
     };
-  }, [mode, boundaryComplete, points.length, drawingTool]);
+  }, [mode, collapsed, boundaryComplete, drawingTool, points.length, toast, outcomeToast, mapError]);
   useEffect(() => {
     if (!toast || toast.undoing || toast.error || toast.finishing) return;
     const left = toast.expiresAt - Date.now();
