@@ -48,7 +48,7 @@ function brandPaint(token: string, fallback: string) {
   const value = theme ? getComputedStyle(theme).getPropertyValue(token).trim() : "";
   return value || fallback;
 }
-import { hideOutlineLabel, outlineColor, shouldFitNearby, CITY_ZOOM, NEARBY_MAX_ZOOM } from "./requests/nearby";
+import { frameNearbyZoom, hideOutlineLabel, outlineColor, paddingCenterShift, shouldFitNearby } from "./requests/nearby";
 import type { TerritoryPoint } from "@/app/types/territory";
 import type {
   ManagedTerritory,
@@ -80,8 +80,11 @@ type Props = {
   basemap?: ManagedTerritory[];
   /** Skip the first fit of every loaded area. The request screen fits neighbors once instead. */
   deferInitialFit?: boolean;
-  /** Points to frame once when they arrive, and again when nonce changes via Show nearby. */
-  nearby?: { token: string; points: TerritoryPoint[]; nonce: number; tracing: boolean } | null;
+  /** Own area plus neighbor rings. Framed once when they arrive, and again when nonce changes. */
+  nearby?: { token: string; nonce: number; tracing: boolean; own: TerritoryPoint[]; neighbors: TerritoryPoint[][] } | null;
+  /** Visible bottom chrome in CSS pixels. The fit reads it once chrome is ready. */
+  chrome?: number;
+  chromeReady?: boolean;
   onPanChange?: (pan: boolean) => void;
   onStatus?: (message: string) => void;
 };
@@ -113,6 +116,7 @@ export default function TerritoryMap(props: Props) {
   const userMoved = useRef(false);
   const fittedNearby = useRef("");
   const nearbyNonce = useRef(0);
+  const chromeRef = useRef(0);
   const basemapLabels = useRef<{ polygon: L.Polygon; name: string }[]>([]);
   const refreshLabelsRef = useRef<() => void>(() => {});
   const lastPlace = useRef<Place | null>(null);
@@ -581,6 +585,10 @@ export default function TerritoryMap(props: Props) {
     }
   }
   refreshLabelsRef.current = refreshLabels;
+  chromeRef.current = props.chrome ?? 0;
+  useEffect(() => {
+    refreshLabelsRef.current();
+  }, [props.chrome]);
   async function locate() {
     setMessage("Finding your location…");
     try {
@@ -594,7 +602,7 @@ export default function TerritoryMap(props: Props) {
   useEffect(() => {
     const m = map.current;
     const nearby = props.nearby;
-    if (!m || !nearby || nearby.points.length < 2) return;
+    if (!m || !props.chromeReady || !nearby || nearby.own.length < 3) return;
     if (nearby.tracing && nearby.nonce === nearbyNonce.current) {
       fittedNearby.current = nearby.token;
       return;
@@ -606,21 +614,36 @@ export default function TerritoryMap(props: Props) {
       userMoved: userMoved.current,
       alreadyFit: fittedNearby.current === nearby.token,
     })) return;
+    const paddingTopLeft: [number, number] = [24, 88];
+    const paddingBottomRight: [number, number] = [24, Math.max(0, chromeRef.current) + 12];
+    const pad = L.point(paddingTopLeft).add(L.point(paddingBottomRight));
+    const asBounds = (points: TerritoryPoint[]) => L.latLngBounds(points.map((point) => [point.lat, point.lng] as [number, number]));
+    const ownBounds = asBounds(nearby.own);
+    if (!ownBounds.isValid()) return;
+    const ownZoom = m.getBoundsZoom(ownBounds, false, pad);
+    const floor = ownZoom < 12 ? ownZoom : 12;
+    let bounds = ownBounds;
+    for (const ring of nearby.neighbors) {
+      if (ring.length < 3) continue;
+      const trial = L.latLngBounds(bounds.getSouthWest(), bounds.getNorthEast());
+      for (const point of ring) trial.extend([point.lat, point.lng]);
+      if (m.getBoundsZoom(trial, false, pad) + 1e-3 >= floor) bounds = trial;
+    }
+    const choice = frameNearbyZoom({ ownZoom, boundsZoom: m.getBoundsZoom(bounds, false, pad) });
+    const framed = choice.centerOn === "own" ? ownBounds : bounds;
+    const shift = paddingCenterShift(paddingTopLeft, paddingBottomRight);
+    const sw = m.project(framed.getSouthWest(), choice.zoom);
+    const ne = m.project(framed.getNorthEast(), choice.zoom);
+    const center = m.unproject(sw.add(ne).divideBy(2).add(L.point(shift)), choice.zoom);
     nearbyNonce.current = nearby.nonce;
     fittedNearby.current = nearby.token;
     ownMove.current = true;
     try {
-      const bounds = L.latLngBounds(nearby.points.map((point) => [point.lat, point.lng] as [number, number]));
-      if (!bounds.isValid()) return;
-      const shell = root.current?.closest(".rt-shell") as HTMLElement | null;
-      const chrome = shell ? Number.parseFloat(getComputedStyle(shell).getPropertyValue("--rt-bottom-chrome")) : 0;
-      const bottom = Number.isFinite(chrome) && chrome > 0 ? chrome + 12 : 120;
-      m.fitBounds(bounds, { paddingTopLeft: [24, 88], paddingBottomRight: [24, bottom], maxZoom: NEARBY_MAX_ZOOM, animate: false });
-      if (m.getZoom() < CITY_ZOOM) m.setZoom(CITY_ZOOM);
+      m.setView(center, choice.zoom, { animate: false });
     } finally {
       ownMove.current = false;
     }
-  }, [props.nearby]);
+  }, [props.nearby, props.chromeReady]);
   return (
     <div className={`rt-map-wrap${props.drawing ? " rt-drawing" : ""}`}>
       <div

@@ -225,7 +225,7 @@ test("reopening the sheet over a closed boundary re-checks handles unless the re
 
 test("the drawing hint sits below the top control row, clear of zoom, Satellite + locate and Move map", () => {
   const css = read("app/mobile/mobile.css");
-  const block = css.slice(css.indexOf("/* 14.41: the drawing hint"));
+  const block = css.slice(css.indexOf("/* 14.42: the drawing hint"));
   assert.match(block, /\.rt-drawing \.rt-map-hint \{ top:64px; left:68px; right:12px; bottom:auto;/);
   assert.match(block, /\.rt-drawing \.rt-map-hint\.is-freehand \{ top:116px; \}/);
   assert.match(read("app/mobile/territories/TerritoryMap.tsx"), /rt-map-hint\$\{props\.drawingTool === "freehand" \? " is-freehand" : ""\}/);

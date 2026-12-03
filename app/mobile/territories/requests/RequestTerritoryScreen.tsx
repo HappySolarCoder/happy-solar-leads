@@ -10,7 +10,7 @@ import PlaceSearch, { type Place } from "../PlaceSearch";
 import TerritorySheet from "../TerritorySheet";
 import { decideBoundary } from "../assignFlow";
 import { cornerCountLabel, rectangleCorners, type DrawingTool } from "../drawing";
-import { centroid, nearbyFitPoints } from "./nearby";
+import { attributionPlacement, bottomChromePx, centroid, selectNearby } from "./nearby";
 import { cachedOutlines, loadSessionOutlines, outlinesForOthers, ownAreaIds, type TerritoryOutline } from "./outlines";
 import { isDeviceOnline } from "@/app/utils/connectivity";
 import type { RequestRecord, RequesterApi } from "./model";
@@ -59,6 +59,10 @@ export default function RequestTerritoryScreen({
   const store = useRef(defaultStore());
   const [locked, setLocked] = useState(false);
   const [nearbyNonce, setNearbyNonce] = useState(0);
+  const [chromePx, setChromePx] = useState(0);
+  const [chromeReady, setChromeReady] = useState(false);
+  const [credit, setCredit] = useState("");
+  const [creditInSheet, setCreditInSheet] = useState(false);
   const shellRef = useRef<HTMLDivElement>(null);
 
   const refresh = useCallback(async () => {
@@ -105,29 +109,66 @@ export default function RequestTerritoryScreen({
   useEffect(() => {
     const root = shellRef.current;
     if (!root) return;
+    const shownTop = (node: Element | null) => {
+      if (!(node instanceof HTMLElement)) return null;
+      const style = getComputedStyle(node);
+      if (style.display === "none" || style.visibility === "hidden") return null;
+      const rect = node.getBoundingClientRect();
+      if (rect.height < 1 || rect.width < 1) return null;
+      return rect.top;
+    };
     const apply = () => {
-      const motion = root.querySelector(".rt-sheet-motion");
-      if (!motion) return;
-      const sheetTop = motion.getBoundingClientRect().top;
-      const lift = Math.max(0, Math.ceil(window.innerHeight - sheetTop));
-      root.style.setProperty("--rt-bottom-chrome", `${lift + 8}px`);
-      const attr = root.querySelector(".leaflet-bottom.leaflet-right");
-      const map = attr?.closest(".rt-map");
-      if (attr instanceof HTMLElement && map) {
-        const mapBottom = map.getBoundingClientRect().bottom;
-        attr.style.bottom = `${Math.max(0, Math.ceil(mapBottom - sheetTop) + 8)}px`;
+      const toolsTop = shownTop(root.querySelector(".rt-map-drawing-tools"));
+      const sheetTop = shownTop(root.querySelector(".rt-sheet"));
+      const px = bottomChromePx({ viewportHeight: window.innerHeight, toolsTop, sheetTop });
+      const tops = [toolsTop, sheetTop].filter((value): value is number => value != null);
+      const chromeTop = tops.length ? Math.min(...tops) : window.innerHeight;
+      root.style.setProperty("--rt-bottom-chrome", `${px}px`);
+      setChromePx((prev) => (Math.abs(prev - px) > 1 ? px : prev));
+      setChromeReady(true);
+      const button = root.querySelector(".rt-nearby");
+      const section = root.querySelector(".rt-map-section");
+      if (button instanceof HTMLElement && section) {
+        const height = button.offsetHeight || 44;
+        const sectionTop = section.getBoundingClientRect().top;
+        button.style.top = `${Math.round(chromeTop - 8 - height - sectionTop)}px`;
+        button.style.bottom = "auto";
+      }
+      const attrWrap = root.querySelector(".leaflet-bottom.leaflet-right");
+      const attr = root.querySelector(".leaflet-control-attribution");
+      const map = root.querySelector(".rt-map");
+      const header = root.querySelector(".rt-header");
+      const controls = root.querySelector(".rt-map-actions");
+      if (attrWrap instanceof HTMLElement && attr instanceof HTMLElement && map) {
+        const mapRect = map.getBoundingClientRect();
+        const height = Math.max(13, Math.round(attr.getBoundingClientRect().height) || 13);
+        const place = attributionPlacement({
+          chromeTop,
+          mapTop: mapRect.top,
+          mapBottom: mapRect.bottom,
+          viewportHeight: window.innerHeight,
+          headerBottom: header?.getBoundingClientRect().bottom ?? mapRect.top,
+          controlsBottom: controls?.getBoundingClientRect().bottom ?? mapRect.top,
+          height,
+        });
+        setCreditInSheet(place.inSheet);
+        setCredit(attr.textContent?.replace(/\s+/g, " ").trim() || "");
+        attrWrap.style.bottom = place.inSheet ? "" : `${place.bottom}px`;
       }
     };
     apply();
     const observer = new ResizeObserver(apply);
     observer.observe(root);
-    const motion = root.querySelector(".rt-sheet-motion");
-    if (motion) observer.observe(motion);
+    for (const node of root.querySelectorAll(".rt-sheet, .rt-map-drawing-tools, .rt-map")) observer.observe(node);
+    const section = root.querySelector(".rt-map-section");
     const mutations = new MutationObserver(apply);
-    mutations.observe(root, { childList: true, subtree: true });
+    if (section) mutations.observe(section, { childList: true });
+    const sheet = root.querySelector(".rt-sheet");
+    sheet?.addEventListener("transitionend", apply);
     return () => {
       observer.disconnect();
       mutations.disconnect();
+      sheet?.removeEventListener("transitionend", apply);
     };
   }, [complete, collapsed, tool]);
 
@@ -155,12 +196,20 @@ export default function RequestTerritoryScreen({
 
   const tracing = !complete && (tool === "freehand" || points.length > 0);
   const nearby = useMemo(() => {
-    const own = mapAreas.flatMap((area) => area.polygon);
-    const origin = own.length >= 3 ? centroid(own) : { lat: 43.1566, lng: -77.6088 };
-    if (!outlines.length && own.length < 3) return null;
-    const pointsForFit = nearbyFitPoints({ origin, own: own.length >= 3 ? own : undefined, outlines });
+    const owned = mapAreas.flatMap((area) => area.polygon);
+    const origin = owned.length >= 3 ? centroid(owned) : { lat: 43.1566, lng: -77.6088 };
+    const own = owned.length >= 3
+      ? owned
+      : [
+          { lat: origin.lat + 0.004, lng: origin.lng - 0.004 },
+          { lat: origin.lat + 0.004, lng: origin.lng + 0.004 },
+          { lat: origin.lat - 0.004, lng: origin.lng + 0.004 },
+          { lat: origin.lat - 0.004, lng: origin.lng - 0.004 },
+        ];
+    if (!outlines.length && owned.length < 3) return null;
+    const neighbors = selectNearby(origin, outlines).map((area) => area.polygon);
     const token = `${origin.lat.toFixed(3)},${origin.lng.toFixed(3)}:${outlines.map((area) => area.id).sort().join(",")}`;
-    return { token, points: pointsForFit, nonce: nearbyNonce, tracing };
+    return { token, nonce: nearbyNonce, tracing, own, neighbors };
   }, [mapAreas, outlines, nearbyNonce, tracing]);
 
   const reference = useMemo(
@@ -265,7 +314,7 @@ export default function RequestTerritoryScreen({
   }
 
   return (
-    <div className={`rt-shell rt-request${tool === "freehand" && !complete ? " is-drawing-freehand" : ""}`} ref={shellRef}>
+    <div className={`rt-shell rt-request${tool === "freehand" && !complete ? " is-drawing-freehand" : ""}${creditInSheet ? " rt-credit-in-sheet" : ""}`} ref={shellRef}>
       <header className="rt-header">
         <Link href={backHref} aria-label="Back">
           <ArrowLeft size={22} />
@@ -303,6 +352,8 @@ export default function RequestTerritoryScreen({
             onSelect={setSelected}
             deferInitialFit
             nearby={nearby}
+            chrome={chromePx}
+            chromeReady={chromeReady}
           />
           <button type="button" className="rt-nearby" disabled={tracing} onClick={() => setNearbyNonce((value) => value + 1)}>
             Show nearby
@@ -379,6 +430,7 @@ export default function RequestTerritoryScreen({
               <RequestList items={mine} error={listError} selected={selected} onSelect={setSelected} onRetry={() => void refresh()} />
             </>
           )}
+          {creditInSheet && credit ? <p className="rt-map-credit">{credit}</p> : null}
         </TerritorySheet>
       </div>
     </div>

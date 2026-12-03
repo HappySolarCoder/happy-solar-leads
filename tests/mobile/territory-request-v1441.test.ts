@@ -7,6 +7,9 @@ import { JSDOM } from "jsdom";
 import { createElement, act } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  attributionPlacement,
+  bottomChromePx,
+  frameNearbyZoom,
   hideOutlineLabel,
   nearbyFitPoints,
   outlineColor,
@@ -51,6 +54,34 @@ test("neighbors are the closest outlines, capped, and the fit runs once", () => 
   assert.equal(shouldFitNearby({ reason: "arrive", tracing: true, userMoved: false, alreadyFit: false }), false);
   assert.equal(shouldFitNearby({ reason: "button", tracing: false, userMoved: true, alreadyFit: true }), true);
   assert.equal(shouldFitNearby({ reason: "button", tracing: true, userMoved: false, alreadyFit: false }), false);
+});
+
+test("bottom chrome is the visible tool bar, and the fit does not zoom past city around a shifted centre", () => {
+  assert.equal(bottomChromePx({ viewportHeight: 844, toolsTop: 681, sheetTop: 720 }), 163);
+  assert.equal(bottomChromePx({ viewportHeight: 667, toolsTop: 504, sheetTop: 540 }), 163);
+  const wide = frameNearbyZoom({ ownZoom: 15, boundsZoom: 10 });
+  assert.equal(wide.zoom, 12);
+  assert.equal(wide.centerOn, "own");
+  const cluster = frameNearbyZoom({ ownZoom: 15, boundsZoom: 14 });
+  assert.equal(cluster.zoom, 14);
+  assert.equal(cluster.centerOn, "combined");
+  const close = frameNearbyZoom({ ownZoom: 15, boundsZoom: 13 });
+  assert.equal(close.zoom, 13);
+  assert.equal(close.centerOn, "combined");
+  const hugeOwn = frameNearbyZoom({ ownZoom: 10, boundsZoom: 9 });
+  assert.equal(hugeOwn.zoom, 10);
+  assert.equal(hugeOwn.centerOn, "own");
+  const placed = attributionPlacement({
+    chromeTop: 681, mapTop: 120, mapBottom: 900, viewportHeight: 844,
+    headerBottom: 60, controlsBottom: 170, height: 13,
+  });
+  assert.equal(placed.inSheet, false);
+  assert.ok(placed.bottom < 200);
+  const covered = attributionPlacement({
+    chromeTop: 70, mapTop: 60, mapBottom: 844, viewportHeight: 844,
+    headerBottom: 64, controlsBottom: 170, height: 13,
+  });
+  assert.equal(covered.inSheet, true);
 });
 
 test("a small outline label and one sitting on a handle are hidden, and gold clashes fall back to slate", () => {
