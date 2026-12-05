@@ -18,6 +18,10 @@ export const GHL_FIELDS = {
   opportunityEmpower: '2RWH7mHStfeZG6Um6Po5',
   opportunityEmpowerTier: 'iAnc1oufbV4g8NEIZfDu',
   opportunityNotes: 'cCcnzoIp8YgW2Pr0sB5E',
+  /** "Setter Last Name" (TEXT, contact.setter_last_name). The field reporting reads for attribution. */
+  contactSetterLastName: 'Eq4NLTSkJ56KTxbxypuE',
+  /** "Setter Last Name" (TEXT, opportunity model). The same label on the opp, as the main pipelines carry it. */
+  opportunitySetterLastName: '6yC1MxhJn9AkVMbAYAUU',
 } as const;
 
 /** Empower Status options in pipeline order. A bump never moves a contact backward. */
@@ -402,6 +406,22 @@ export function buildContactNote(req: EmpowerBumpRequest, resolved: ResolvedBand
 
 export function neutralizeMentions(value: string): string {
   return value.replace(/@(everyone|here)/gi, '@\u200b$1');
+}
+
+const NAME_SUFFIXES = new Set(['jr', 'sr', 'ii', 'iii', 'iv', 'v']);
+
+/**
+ * Last name of the bumping rep, for GHL "Setter Last Name". Last word of the
+ * name, ignoring a trailing suffix (Jr, Sr, II, III, IV), same convention the
+ * reporting repo uses when it falls back to the last token of "Setter Name".
+ * A single word is a first name only, so it is not a last name: returns ''
+ * (nothing is written rather than a guess).
+ */
+export function repLastName(name: string | undefined): string {
+  const words = cleanLine(name ?? '').split(' ').filter(Boolean);
+  while (words.length > 1 && NAME_SUFFIXES.has(words[words.length - 1].replace(/[.,]/g, '').toLowerCase())) words.pop();
+  if (words.length < 2) return '';
+  return words[words.length - 1].replace(/^[,.]+|[,.]+$/g, '').slice(0, 60);
 }
 
 export function splitName(name: string): { firstName: string; lastName: string } {

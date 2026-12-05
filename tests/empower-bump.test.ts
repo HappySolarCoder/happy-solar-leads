@@ -18,6 +18,7 @@ import {
   incomeLimitsFor,
   incomeSelectionLabel,
   parseEmpowerBumpBody,
+  repLastName,
   resolveBand,
 } from '../app/utils/server/empowerBumpContract.ts';
 import { EMPOWER_INCOME_LIMITS } from '../app/utils/server/empowerIncomeLimits.ts';
@@ -697,6 +698,7 @@ describe('empower bump: official Empower Tier picklists', () => {
       GHL_FIELDS.contactEmpowerStatus,
       GHL_FIELDS.contactEmpowerTier,
       GHL_FIELDS.contactHouseholdSize,
+      GHL_FIELDS.contactSetterLastName,
     ].sort());
     assert.equal(t.ghl.calls.some((c) => c.path.endsWith('/tags')), false, 'no tag write by default');
 
@@ -1397,5 +1399,101 @@ describe('Discord text: markdown, mentions and links in typed fields are inert',
         assert.equal(surface.includes(needle), false, needle);
       }
     }
+  });
+});
+
+describe('BLD-14: bumping rep last name carries to GHL "Setter Last Name"', () => {
+  const REP = { role: 'setter', name: 'Riley Rep-Hill', email: 'rep@company.com', approved: true };
+  const openOpp = (customFields: FakeOpp['customFields'] = []): FakeOpp => ({
+    id: 'opp-1', contactId: 'c1', pipelineId: EMPOWER_PIPELINE_ID, status: 'open', updatedAt: '2026-11-01T00:00:00Z', customFields,
+  });
+
+  it('field ids: contact Eq4NLTSkJ56KTxbxypuE and opportunity 6yC1MxhJn9AkVMbAYAUU (the ids reporting and the main pipelines use)', () => {
+    assert.equal(GHL_FIELDS.contactSetterLastName, 'Eq4NLTSkJ56KTxbxypuE');
+    assert.equal(GHL_FIELDS.opportunitySetterLastName, '6yC1MxhJn9AkVMbAYAUU');
+  });
+
+  it('create (new contact + new opp): both carry the rep last name', async () => {
+    const t = harness({ user: REP });
+    assert.equal((await t.run(body())).status, 200);
+    assert.equal(fieldValue(t.ghl.contactWrite(), GHL_FIELDS.contactSetterLastName), 'Rep-Hill');
+    const create = t.ghl.oppWrite();
+    assert.equal(create?.method, 'POST');
+    assert.equal(fieldValue(create, GHL_FIELDS.opportunitySetterLastName), 'Rep-Hill');
+    // The homeowner name fields are untouched by the rep name.
+    assert.equal((t.ghl.contactWrite()?.body as Record<string, unknown>).lastName, 'Neighbor');
+  });
+
+  it('update with blank setter (contact missing it, opp blank/whitespace): fills both', async () => {
+    const t = harness({ user: REP });
+    seedContact(t.ghl, { id: 'c1', phone: PHONE_E164, customFields: [{ id: GHL_FIELDS.contactSetterLastName, value: '  ' }] });
+    t.ghl.opps.push(openOpp([{ id: GHL_FIELDS.opportunitySetterLastName, fieldValueString: '' }]));
+    assert.equal((await t.run(body())).status, 200);
+    assert.equal(fieldValue(t.ghl.contactWrite(), GHL_FIELDS.contactSetterLastName), 'Rep-Hill');
+    const update = t.ghl.oppWrite();
+    assert.equal(update?.method, 'PUT');
+    assert.equal(fieldValue(update, GHL_FIELDS.opportunitySetterLastName), 'Rep-Hill');
+  });
+
+  it('update with an existing setter: never overwritten on contact or opp', async () => {
+    const t = harness({ user: REP });
+    seedContact(t.ghl, { id: 'c1', phone: PHONE_E164, customFields: [{ id: GHL_FIELDS.contactSetterLastName, value: 'Original' }] });
+    t.ghl.opps.push(openOpp([{ id: GHL_FIELDS.opportunitySetterLastName, fieldValueString: 'Original' }]));
+    assert.equal((await t.run(body())).status, 200);
+    assert.equal(hasField(t.ghl.contactWrite(), GHL_FIELDS.contactSetterLastName), false);
+    assert.equal(hasField(t.ghl.oppWrite(), GHL_FIELDS.opportunitySetterLastName), false);
+    assert.equal(t.ghl.count('POST', '/opportunities/'), 0);
+  });
+
+  it('contact and opp are judged separately (contact has a setter, opp blank, and the reverse)', async () => {
+    const a = harness({ user: REP });
+    seedContact(a.ghl, { id: 'c1', phone: PHONE_E164, customFields: [{ id: GHL_FIELDS.contactSetterLastName, value: 'Original' }] });
+    a.ghl.opps.push(openOpp());
+    await a.run(body());
+    assert.equal(hasField(a.ghl.contactWrite(), GHL_FIELDS.contactSetterLastName), false);
+    assert.equal(fieldValue(a.ghl.oppWrite(), GHL_FIELDS.opportunitySetterLastName), 'Rep-Hill');
+
+    const b = harness({ user: REP });
+    seedContact(b.ghl, { id: 'c1', phone: PHONE_E164 });
+    b.ghl.opps.push(openOpp([{ id: GHL_FIELDS.opportunitySetterLastName, fieldValueString: 'Original' }]));
+    await b.run(body());
+    assert.equal(fieldValue(b.ghl.contactWrite(), GHL_FIELDS.contactSetterLastName), 'Rep-Hill');
+    assert.equal(hasField(b.ghl.oppWrite(), GHL_FIELDS.opportunitySetterLastName), false);
+  });
+
+  it('missing rep last name (single-word or empty profile name): no setter write, bump still succeeds, client repName is not used', async () => {
+    for (const user of [
+      { role: 'setter', name: 'Madonna', approved: true },
+      { role: 'setter', name: '   ', approved: true },
+      { role: 'setter', approved: true },
+    ]) {
+      const t = harness({ user });
+      assert.equal((await t.run(body({ repName: 'Spoofed Person' }))).status, 200);
+      assert.equal(hasField(t.ghl.contactWrite(), GHL_FIELDS.contactSetterLastName), false);
+      assert.equal(hasField(t.ghl.oppWrite(), GHL_FIELDS.opportunitySetterLastName), false);
+    }
+  });
+
+  it('does not use the client-supplied repName when the profile has a name', async () => {
+    const t = harness({ user: REP });
+    await t.run(body({ repName: 'Spoofed Person' }));
+    assert.equal(fieldValue(t.ghl.contactWrite(), GHL_FIELDS.contactSetterLastName), 'Rep-Hill');
+  });
+
+  it('repLastName: last word, suffix ignored, single word is not a last name', () => {
+    assert.equal(repLastName('Bo Hill'), 'Hill');
+    assert.equal(repLastName('Steven  Emerson Jr.'), 'Emerson');
+    assert.equal(repLastName('Pat Smith III'), 'Smith');
+    assert.equal(repLastName('Mary Jo Van Dyke'), 'Dyke');
+    assert.equal(repLastName('Madonna'), '');
+    assert.equal(repLastName('Jr'), '');
+    assert.equal(repLastName(''), '');
+    assert.equal(repLastName(undefined), '');
+  });
+
+  it('no PII leak: the rep last name is not added to logs', async () => {
+    const t = harness({ user: REP });
+    await t.run(body());
+    assert.equal(t.logs.some((l) => l.includes('Rep-Hill')), false);
   });
 });
