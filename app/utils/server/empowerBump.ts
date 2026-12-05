@@ -17,6 +17,7 @@ import {
   neutralizeMentions,
   officialTierToWrite,
   parseEmpowerBumpBody,
+  repLastName,
   resolveBand,
   shouldWriteEmpowerStatus,
   splitName,
@@ -140,6 +141,14 @@ function customFieldValue(contact: { customFields: Array<{ id: string; value: un
   return contact?.customFields.find((cf) => cf.id === id)?.value ?? null;
 }
 
+/** A custom field with no value, an empty string, or only whitespace. Anything else is an existing setter. */
+function isBlankField(value: unknown): boolean {
+  if (value == null) return true;
+  if (typeof value === 'string') return value.trim() === '';
+  if (Array.isArray(value)) return value.every((v) => isBlankField(v));
+  return false;
+}
+
 function last10(value: string | undefined): string {
   const digits = (value ?? '').replace(/\D/g, '');
   return digits.length >= 10 ? digits.slice(-10) : '';
@@ -165,8 +174,10 @@ export function buildContactCustomFields(input: {
   resolved: ResolvedBand;
   existing: GhlContact | null;
   optionalFields: EmpowerBumpOptionalFields;
+  /** Bumping rep's last name. Written only when the contact has none yet. */
+  setterLastName?: string;
 }): GhlCustomFieldWrite[] {
-  const { req, resolved, existing, optionalFields } = input;
+  const { req, resolved, existing, optionalFields, setterLastName } = input;
   const fields: GhlCustomFieldWrite[] = [
     { id: GHL_FIELDS.contactHouseholdSize, fieldValue: req.householdSize },
     { id: GHL_FIELDS.contactEmpower, fieldValue: 'Yes' },
@@ -179,6 +190,9 @@ export function buildContactCustomFields(input: {
   }
   const tier = officialTierToWrite(resolved, customFieldValue(existing, GHL_FIELDS.contactEmpowerTier));
   if (tier) fields.push({ id: GHL_FIELDS.contactEmpowerTier, fieldValue: tier });
+  if (setterLastName && isBlankField(customFieldValue(existing, GHL_FIELDS.contactSetterLastName))) {
+    fields.push({ id: GHL_FIELDS.contactSetterLastName, fieldValue: setterLastName });
+  }
   if (optionalFields.estimatedBandFieldId && resolved.band) {
     fields.push({ id: optionalFields.estimatedBandFieldId, fieldValue: ESTIMATED_BAND_LABELS[resolved.band] });
   }
@@ -205,11 +219,16 @@ export function buildOpportunityCustomFields(
   resolved: ResolvedBand,
   notes: string | null,
   existing: GhlOpportunity | null,
+  setterLastName?: string,
 ): GhlCustomFieldWrite[] {
   const fields: GhlCustomFieldWrite[] = [{ id: GHL_FIELDS.opportunityEmpower, fieldValue: 'Yes' }];
   const tier = officialTierToWrite(resolved, customFieldValue(existing, GHL_FIELDS.opportunityEmpowerTier));
   if (tier) fields.push({ id: GHL_FIELDS.opportunityEmpowerTier, fieldValue: tier });
   if (notes) fields.push({ id: GHL_FIELDS.opportunityNotes, fieldValue: notes });
+  // Create: always set. Update: only when the opp has no setter, never overwrite one.
+  if (setterLastName && isBlankField(customFieldValue(existing, GHL_FIELDS.opportunitySetterLastName))) {
+    fields.push({ id: GHL_FIELDS.opportunitySetterLastName, fieldValue: setterLastName });
+  }
   return fields;
 }
 
@@ -230,9 +249,12 @@ export async function upsertEmpowerBumpInGhl(input: {
   req: EmpowerBumpRequest;
   resolved: ResolvedBand;
   optionalFields: EmpowerBumpOptionalFields;
+  /** Bumping rep's last name for GHL "Setter Last Name". Empty/absent: no setter write. */
+  setterLastName?: string;
   onOpportunityCreated?: (created: { opportunityId: string; contactId: string }) => Promise<void>;
 }): Promise<{ contactId: string; opportunityId: string; outcome: EmpowerBumpOutcome }> {
   const { ghl, req, resolved, optionalFields } = input;
+  const setterLastName = input.setterLastName?.trim() || undefined;
 
   // 3. Contact lookup: last-10 phone first, then email. Two different matches: 409, no write.
   let byPhone = await ghl.findContactByPhone(e164(req.phoneLast10));
@@ -255,7 +277,7 @@ export async function upsertEmpowerBumpInGhl(input: {
     existing = await ghl.getContact(match.id);
     if (!existing) throw new GhlRequestError('contact read', 404);
   }
-  const fields = buildContactCustomFields({ req, resolved, existing, optionalFields });
+  const fields = buildContactCustomFields({ req, resolved, existing, optionalFields, setterLastName });
   let contactId: string;
   if (match) {
     contactId = match.id;
@@ -276,7 +298,7 @@ export async function upsertEmpowerBumpInGhl(input: {
   const target = pickEmpowerOpportunity(opps);
   if (target) {
     await ghl.updateOpportunity(target.id, {
-      customFields: buildOpportunityCustomFields(resolved, opportunityNotesValue(target, note), target),
+      customFields: buildOpportunityCustomFields(resolved, opportunityNotesValue(target, note), target, setterLastName),
     });
     return { contactId, opportunityId: target.id, outcome: 'updated' };
   }
@@ -284,7 +306,7 @@ export async function upsertEmpowerBumpInGhl(input: {
     name: req.name,
     contactId,
     pipelineStageId: EMPOWER_CREATE_STAGE_ID,
-    customFields: buildOpportunityCustomFields(resolved, note, null),
+    customFields: buildOpportunityCustomFields(resolved, note, null, setterLastName),
   });
   // Record the new opp id for ghl-sync right away, before anything else, so
   // its generic "Opportunity Created" check finds it (see docs/empower-bump.md).
@@ -369,6 +391,8 @@ export async function handleEmpowerBump(input: {
       req,
       resolved,
       optionalFields: services.optionalFields,
+      // Server-trusted profile name only. The client repName is not used for attribution.
+      setterLastName: repLastName(profileName(approved.user)),
       onOpportunityCreated: async ({ opportunityId, contactId }) => {
         try {
           await services.events.markOpportunityCreated({ opportunityId, contactId, draftId: req.draftId }, now);

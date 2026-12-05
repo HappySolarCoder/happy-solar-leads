@@ -70,6 +70,21 @@ appended). No open Empower+ opp (none, or only won/lost/abandoned): create one a
 Portal Creation Needed. Closed opps are never written. An opp with no status in the
 search response is treated as ambiguous (502) rather than closed.
 
+## Setter Last Name (BLD-14, Evan Dec 5 2026)
+
+The bumping rep's last name carries to GHL so we can track who creates Empower+ opps.
+Source: the rep's server-side profile name (`users/{uid}.name` / `displayName`), last word,
+trailing Jr/Sr/II/III/IV ignored. The client `repName` is never used for attribution. A
+single-word or empty profile name writes nothing (the bump still succeeds).
+
+| Field | Id | Model | Rule |
+|---|---|---|---|
+| Setter Last Name | `Eq4NLTSkJ56KTxbxypuE` | contact (`contact.setter_last_name`) | the field reporting reads; set on contact create, on update only if blank |
+| Setter Last Name | `6yC1MxhJn9AkVMbAYAUU` | opportunity | set on opp create, on update only if blank (matches the main pipelines) |
+
+An existing setter (contact or opp) is never overwritten; contact and opp are judged
+separately. No env var, no backfill.
+
 ## Official Empower Tier (contact and opp, judged separately)
 
 - Comfort Home, Not sure, or no band: never written.
