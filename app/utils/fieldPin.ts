@@ -72,7 +72,7 @@ export function fieldPinStyle(lead: Lead, disposition?: Disposition) {
   } else if (["do-not-knock", "do-not-contact", "dnc"].includes(status)) {
     kind = "stop";
     color = "#b44351";
-  } else if (status === "not-interested") {
+  } else if (status === "not-interested" || status === "not-solar-used-nyserda") {
     kind = "no";
     color = "#747983";
   }
