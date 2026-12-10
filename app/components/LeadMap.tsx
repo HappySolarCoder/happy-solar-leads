@@ -13,6 +13,7 @@ import { EMPTY_HOMES } from '@/app/homeowners/loader';
 import { observeMapSize } from '@/app/utils/observeMapSize';
 
 import { fieldPinArtwork, fieldPinZoomTier, HOT_RING_COLOR, withLegacyHotPin } from '@/app/utils/fieldPin';
+import { staggerOverlappingPins, type StaggerPin } from '@/app/utils/pinStagger';
 import { hotLeadViewOnly, isHotLead, isHotOnlyLead, mergeHotLeads, publishHotLeadIndex, type HotLeadPin } from '@/app/hotLeads/model';
 import { applyHotFilter, hotLeadFilterVisible, hotLeadZoomBanner, type HotPinFilter } from '@/app/hotLeads/filter';
 import { hotOverviewClusterLabel, type HotOverviewPoint } from '@/app/hotLeads/overview';
@@ -115,6 +116,57 @@ function pinStackOffset(lead: Lead, selected: boolean): number {
   if (selected) return 500;
   if (isHotLead(lead)) return 200;
   return 0;
+}
+
+const FAN_DEBOUNCE_MS = 100;
+
+function iconPoint(value: L.PointExpression | null | undefined, fallbackX: number, fallbackY = fallbackX) {
+  if (!value) return { x: fallbackX, y: fallbackY };
+  if (Array.isArray(value)) {
+    const x = Number(value[0]);
+    const y = Number(value[1]);
+    return { x: Number.isFinite(x) ? x : fallbackX, y: Number.isFinite(y) ? y : fallbackY };
+  }
+  return { x: value.x, y: value.y };
+}
+
+function markerHitBox(marker: L.Marker): Pick<StaggerPin, 'width' | 'height' | 'anchorX' | 'anchorY'> {
+  const size = iconPoint(marker.options.icon?.options.iconSize, 44);
+  const anchor = iconPoint(marker.options.icon?.options.iconAnchor, size.x / 2, size.y);
+  return { width: Math.max(1, size.x), height: Math.max(1, size.y), anchorX: anchor.x, anchorY: anchor.y };
+}
+
+/** Slide overlapping icons apart. The lead's stored coordinates stay where they are. */
+function fanOverlappingMarkers(map: L.Map, entries: Map<string, PinEntry>) {
+  if (!map.getContainer()?.isConnected) return;
+  const place = (entry: PinEntry, lat: number, lng: number) => {
+    const at = entry.marker.getLatLng();
+    if (Math.abs(at.lat - lat) > 1e-8 || Math.abs(at.lng - lng) > 1e-8) entry.marker.setLatLng([lat, lng]);
+  };
+  if (map.getZoom() < 15) {
+    entries.forEach((entry) => {
+      const lat = entry.lead.lat;
+      const lng = entry.lead.lng;
+      if (typeof lat === 'number' && typeof lng === 'number') place(entry, lat, lng);
+    });
+    return;
+  }
+  const pins: StaggerPin[] = [];
+  entries.forEach((entry, id) => {
+    const lat = entry.lead.lat;
+    const lng = entry.lead.lng;
+    if (typeof lat !== 'number' || typeof lng !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    const point = map.latLngToLayerPoint([lat, lng]);
+    pins.push({ id, x: point.x, y: point.y, ...markerHitBox(entry.marker) });
+  });
+  const offsets = new Map(staggerOverlappingPins(pins).map((row) => [row.id, row]));
+  for (const pin of pins) {
+    const entry = entries.get(pin.id);
+    const shift = offsets.get(pin.id);
+    if (!entry || !shift) continue;
+    const display = map.layerPointToLatLng(L.point(pin.x + shift.x, pin.y + shift.y));
+    place(entry, display.lat, display.lng);
+  }
 }
 
 function markPinSelected(entry: PinEntry, selected: boolean) {
@@ -856,6 +908,7 @@ export default function LeadMap({
     const byName = new Map(dispositions.map(d => [String(d.name || '').toLowerCase(), d]));
     let offset = 0;
     let frame = 0;
+    let staggerTimer = 0;
     let cancelled = false;
     let created = 0, updated = 0;
     const renderBatch = () => {
@@ -944,7 +997,12 @@ export default function LeadMap({
       const selectedEntry = selectedPinRef.current ? entries.get(selectedPinRef.current) : undefined;
       if (selectedEntry) markPinSelected(selectedEntry, true);
       if (offset < eligible.length) frame = requestAnimationFrame(renderBatch);
-      else if (process.env.NODE_ENV !== 'production') console.debug('[LeadMap] Pin reconciliation', {visible: eligible.length, created, updated, removed: removed.length});
+      else {
+        if (process.env.NODE_ENV !== 'production') console.debug('[LeadMap] Pin reconciliation', {visible: eligible.length, created, updated, removed: removed.length});
+        // Overlapping houses are fanned after the map settles. Offsets are not stored.
+        window.clearTimeout(staggerTimer);
+        staggerTimer = window.setTimeout(() => { if (!cancelled) fanOverlappingMarkers(map, entries); }, FAN_DEBOUNCE_MS);
+      }
     };
     frame = requestAnimationFrame(renderBatch);
 
@@ -982,7 +1040,7 @@ export default function LeadMap({
       hasFitLeadsBoundsRef.current = true;
     }
 
-    return () => { cancelled = true; cancelAnimationFrame(frame); };
+    return () => { cancelled = true; cancelAnimationFrame(frame); window.clearTimeout(staggerTimer); };
   }, [leads, viewportIndex, currentUser, routeWaypoints, userRoutes, isClient, dispositions, zoomTier, viewportKey, hasUserPosition, autoFitLeads, users, viewMode, selectedLeadIdsForAssignment]);
 
   // Handle territory drawing mode
