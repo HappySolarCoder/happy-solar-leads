@@ -3,15 +3,18 @@
 // phone read the full lead, so the old CSM control was disabled with no message.
 import test, { before, after } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createElement, act } from "react";
 import type React from "react";
 import { JSDOM } from "jsdom";
 import type { Lead, User } from "../../app/types";
 import { DEFAULT_DISPOSITIONS } from "../../app/types/disposition";
 import {
+  claimOnlyPatch,
   resetUnreadPinSchedulingForTests,
   schedulingDraftId,
   setUnreadPinUpdateForTests,
+  submitUnreadPinScheduling,
   unreadSchedulingDraft,
   unreadSchedulingStorageKey,
 } from "../../app/field/unreadPinScheduling";
@@ -275,6 +278,64 @@ test("an ambiguous scheduling response is not retried on its own, and the next t
   assert.equal(boundary.writes.length, 2, "the pin was already saved");
   assert.match(env.text(), /Info Sent Successfully/);
   await env.unmount();
+});
+
+test("a knocked pin keeps its status when it is claimed, and an unworked pin becomes claimed", async () => {
+  const at = new Date("2026-06-02T15:04:00.000Z");
+  assert.deepEqual(claimOnlyPatch(rep.id, at, "not-home"), { claimedBy: rep.id, claimedAt: at });
+  assert.deepEqual(claimOnlyPatch(rep.id, at, "appointment"), { claimedBy: rep.id, claimedAt: at });
+  assert.deepEqual(claimOnlyPatch(rep.id, at, "unclaimed"), { status: "claimed", claimedBy: rep.id, claimedAt: at });
+  assert.deepEqual(claimOnlyPatch(rep.id, at, ""), { status: "claimed", claimedBy: rep.id, claimedAt: at });
+  assert.deepEqual(claimOnlyPatch(rep.id, at, undefined), { status: "claimed", claimedBy: rep.id, claimedAt: at });
+
+  for (const status of ["not-home", "appointment", "unclaimed"] as const) {
+    resetUnreadPinSchedulingForTests();
+    const writes: Record<string, unknown>[] = [];
+    const posts: unknown[] = [];
+    const lead = uploaded({ id: `claim-${status}`, status, mobileSummary: true });
+    const result = await submitUnreadPinScheduling({
+      lead,
+      form: {
+        name: lead.name,
+        address: lead.address,
+        city: lead.city,
+        state: lead.state,
+        zip: lead.zip,
+        phone: lead.phone || "",
+        email: "",
+        estimatedBill: "",
+        notes: "",
+      },
+      actor: rep,
+      at,
+      post: async (payload) => {
+        posts.push(payload);
+        return { status: "sent" };
+      },
+      io: { update: async (_id, patch) => { writes.push({ ...patch }); } },
+    });
+    assert.equal(result.posted, 1, status);
+    assert.equal(result.sent, true, status);
+    assert.equal(posts.length, 1, status);
+    assert.equal(writes[0].claimedBy, rep.id, status);
+    assert.equal(writes[0].claimedAt, at, status);
+    assert.equal("dispositionHistory" in writes[0], false, status);
+    assert.equal("lat" in writes[0], false, status);
+    if (status === "unclaimed") assert.equal(writes[0].status, "claimed");
+    else assert.equal("status" in writes[0], false, status);
+    assert.equal(writes.length, 2, status);
+  }
+});
+
+test("claimTransitionByMe allows a claim that does not rewrite status", () => {
+  const rules = readFileSync(new URL("../../firestore.rules", import.meta.url), "utf8");
+  const start = rules.indexOf("function claimTransitionByMe()");
+  const end = rules.indexOf("function testAccountClaimOrUnclaim()");
+  assert.ok(start > 0 && end > start);
+  const fn = rules.slice(start, end);
+  assert.match(fn, /changedKeys\(\)\.hasOnly\(\[\s*"claimedBy",\s*"claimedAt",\s*"status"\s*\]\)/);
+  assert.equal(/status\s*==\s*['"]claimed['"]/.test(fn), false);
+  assert.match(rules, /allow update: if claimTransitionByMe\(\);/);
 });
 
 test("CSM on a regular claimed pin still opens Scheduling Manager", async () => {

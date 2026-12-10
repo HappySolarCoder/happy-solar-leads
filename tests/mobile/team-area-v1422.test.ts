@@ -206,12 +206,32 @@ test("loading territories is visible in the header only while areas are on", () 
   assert.match(shell, /Loading areas…/);
 });
 
-test("closers and setters are told team mode is their own territories; admin and manager are not", () => {
+test("closers and setters are told team mode is their own territories; admin and manager are not", async () => {
   const page = read("app/mobile/knocking/page.tsx");
   assert.match(page, /areaMode === 'team' && !\['admin', 'manager'\]\.includes\(currentUser\.role\)/);
   assert.match(page, /Your account shows its own territories only\./);
-  const route = read("app/api/team-areas/route.ts");
-  assert.match(route, /ownOnly/);
+  const source = read("app/api/team-areas/route.ts");
+  const start = source.indexOf("const everyone = role === 'admin';");
+  const end = source.indexOf("let territoryDocs");
+  assert.ok(start > 0 && end > start);
+  const body = source.slice(start, end)
+    .replace("let scopeIds: string[] | null = null;", "let scopeIds = null;")
+    .replace("let userDocs: { id: string; data: Record<string, unknown> }[];", "let userDocs;")
+    .replaceAll(" as Record<string, unknown>", "");
+  const AsyncFunction = Object.getPrototypeOf(async function () { /* scope runner */ }).constructor as new (
+    ...args: string[]
+  ) => (role: string, uid: string, user: { team?: string; name?: string }) => Promise<{ scopeIds: string[] | null; userDocs: string[] }>;
+  const scope = new AsyncFunction(
+    "role",
+    "uid",
+    "user",
+    `${body}\nreturn { scopeIds, userDocs: userDocs.map((row) => row.id) };`,
+  );
+  for (const [role, uid] of [["setter", "setter-1"], ["closer", "closer-1"]] as const) {
+    const result = await scope(role, uid, { team: "East", name: "Fixture" });
+    assert.deepEqual(result.scopeIds, [uid], role);
+    assert.deepEqual(result.userDocs, [uid], role);
+  }
 });
 
 test("A1 native team-areas accepts a large string or object body and sends the android build headers", async () => {

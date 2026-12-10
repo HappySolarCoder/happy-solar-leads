@@ -331,23 +331,28 @@ test("conflicts and reassignment retain server data; spoofed proximity and autho
     (await f.send(mutation({ baseStatus: "interested" }))).status,
     409,
   );
-  assert.equal(
-    (
-      await f.send(
-        mutation({
-          observation: observation({
-            gps: {
-              lat: 34,
-              lng: -112,
-              accuracy: 5,
-              timestamp: now.toISOString(),
-            },
-          }),
-        }),
-      )
-    ).status,
-    409,
+  const far = await f.send(
+    mutation({
+      observation: observation({
+        gps: {
+          lat: 34,
+          lng: -112,
+          accuracy: 5,
+          timestamp: now.toISOString(),
+        },
+      }),
+    }),
   );
+  assert.equal(far.status, 200);
+  const knocked = f.records.get("leads/door")!.value;
+  assert.equal(knocked.status, "not-home");
+  assert.equal(knocked.gpsVerified, false);
+  assert.equal(knocked.gpsUnverifiedReason, "too_far");
+  assert.equal(knocked.dispositionHistory[0].disposition, "Not Home");
+  assert.equal(knocked.notes, "Original");
+  assert.equal(knocked.assignedTo, "rep");
+  const writesAfterKnock = f.writes.length;
+  assert.equal(writesAfterKnock, 1);
   assert.equal((await f.send(mutation(), "other")).status, 400);
   assert.equal(
     (await f.send(mutation({ userId: "other" }), "other")).status,
@@ -355,7 +360,7 @@ test("conflicts and reassignment retain server data; spoofed proximity and autho
   );
   f.seed("users/rep", { role: "setter", deleted: true });
   assert.equal((await f.send(mutation())).status, 403);
-  assert.equal(f.writes.length, 0);
+  assert.equal(f.writes.length, writesAfterKnock);
 });
 test("notes merge only against matching base and replay does not create extra writes", async () => {
   const f = fixture(),

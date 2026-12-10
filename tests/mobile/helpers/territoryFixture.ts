@@ -10,10 +10,30 @@ export function fixture(queue?: Parameters<typeof createTerritoryHandlers>[0]["q
     failCommit = false;
   const seed = (path: string, value: Record<string, any>) =>
     records.set(path, { value: structuredClone(value), revision: ++revision });
+  const applyUpdate = (value: Record<string, any>, data: Record<string, any>) => {
+    const next = structuredClone(value);
+    for (const [key, val] of Object.entries(data)) {
+      const parts = key.split(".");
+      let cursor = next;
+      for (let i = 0; i < parts.length - 1; i++) {
+        const part = parts[i];
+        const child = cursor[part];
+        cursor[part] = child && typeof child === "object" && !Array.isArray(child) ? { ...child } : {};
+        cursor = cursor[part];
+      }
+      cursor[parts[parts.length - 1]] = val;
+    }
+    return next;
+  };
   const ref = (path: string) => ({
     path,
     id: path.split("/").at(-1),
     get: async () => snap(path),
+    update: async (data: Record<string, any>) => {
+      const current = records.get(path);
+      if (!current) throw Error(`No document at ${path}`);
+      seed(path, applyUpdate(current.value, data));
+    },
   });
   const snap = (path: string) => {
     const d = records.get(path);

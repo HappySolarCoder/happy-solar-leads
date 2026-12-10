@@ -14,9 +14,11 @@ import type { ContactForm } from "@/app/components/contactPatch";
  * which is why Not Home and Appointment Set already save. That route rejects contact edits
  * (serverDispo.ts, "Contact edits are not sent to the disposition route."), so this save
  * does not call it.
- * claimTransitionByMe (67–81) allows one update of only claimedBy, claimedAt, and status
- * when claimedBy is empty. updateDoc of that patch does not read the lead first.
- * After that claim, the owner branch allows the contact update.
+ * claimTransitionByMe (firestore.rules) allows one update of claimedBy, claimedAt,
+ * and status when claimedBy is empty. It does not require the new status to be
+ * 'claimed', and unchanged status is not a changed key, so a knocked pin can be
+ * claimed without rewriting its knock. updateDoc of that patch does not read
+ * the lead first. After that claim, the owner branch allows the contact update.
  *
  * The scheduling POST runs only after both writes succeed. One POST per tap.
  * A definite server error is not posted again. An ambiguous result is not retried
@@ -24,6 +26,13 @@ import type { ContactForm } from "@/app/components/contactPatch";
  * The draft is stored per account and per pin.
  */
 export const CLAIM_PATCH_KEYS = ["status", "claimedBy", "claimedAt"] as const;
+
+/** Statuses that are not a knock. Only these become 'claimed'. */
+const UNWORKED_CLAIM_STATUSES = new Set(["", "unclaimed", "unworked"]);
+
+export function statusIsUnworkedForClaim(status: string | null | undefined): boolean {
+  return UNWORKED_CLAIM_STATUSES.has(String(status ?? "").trim().toLowerCase());
+}
 
 export type UnreadSchedulingDraft = {
   id: string;
@@ -134,8 +143,11 @@ export function leadNeedsClaimBeforeContact(lead: Pick<Lead, "claimedBy" | "assi
   return true;
 }
 
-export function claimOnlyPatch(uid: string, at: Date): Record<string, unknown> {
-  return { status: "claimed", claimedBy: uid, claimedAt: at };
+export function claimOnlyPatch(uid: string, at: Date, status?: string | null): Record<string, unknown> {
+  const patch: Record<string, unknown> = { claimedBy: uid, claimedAt: at };
+  // The map summary already carries the pin's status. A knock must stay a knock.
+  if (statusIsUnworkedForClaim(status)) patch.status = "claimed";
+  return patch;
 }
 
 function contactPatch(lead: Lead, form: ContactForm): Record<string, unknown> {
@@ -217,7 +229,7 @@ export async function submitUnreadPinScheduling(input: {
         if (input.lead.assignedTo && input.lead.assignedTo !== input.actor.id) {
           throw Error("This pin is assigned to another rep.");
         }
-        const claim = claimOnlyPatch(input.actor.id, input.at);
+        const claim = claimOnlyPatch(input.actor.id, input.at, input.lead.status);
         await io.update(input.lead.id, claim);
       }
       await io.update(input.lead.id, contactPatch(input.lead, input.form));

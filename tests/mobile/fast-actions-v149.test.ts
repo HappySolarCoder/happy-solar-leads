@@ -70,6 +70,9 @@ test('worker persists cursor before continuation failure and resumes without dup
 });
 test('disabled manager cannot process a saved assignment',async()=>{
  const f=fixture();f.seed('territories/stopped',{userId:'rep',polygon:[],assignment:{id:'job',actorId:'manager',targetId:'rep',done:false}});
- await assert.rejects(runTerritoryAssignment({id:'stopped',operationId:'job'},{db:()=>f.db as any,auth:()=>({getUser:async()=>({disabled:true})}) as any,enqueue:async()=>{}}),/permissions changed/);
+ await runTerritoryAssignment({id:'stopped',operationId:'job'},{db:()=>f.db as any,auth:()=>({getUser:async()=>({disabled:true})}) as any,enqueue:async()=>{}});
+ const saved=f.records.get('territories/stopped')!.value;
+ assert.equal(saved.assignment.done,false);
+ assert.equal(saved.assignment.blocked,'no-authorized-manager');
  f.records.delete('territories/stopped');await runTerritoryAssignment({id:'stopped',operationId:'job'},{db:()=>f.db as any,auth:()=>({getUser:async()=>{throw Error('Should not reach Auth');}}) as any,enqueue:async()=>{}});
 });
