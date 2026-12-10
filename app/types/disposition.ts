@@ -114,10 +114,22 @@ export const DEFAULT_DISPOSITIONS: Disposition[] = [
     createdAt: new Date(),
     updatedAt: new Date(),
   },
+  {
+    id: 'not-solar-used-nyserda',
+    name: 'Not Solar / Used NYSERDA',
+    color: '#be123c', // Rose: red family like Not Interested, darker so the two pins differ
+    icon: 'x-circle', // Same glyph as Not Interested
+    countsAsDoorKnock: true,
+    order: 10,
+    isDefault: true,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  },
 ];
 
 export const GO_BACK_DISPOSITION_ID = 'go-back';
 export const HOUSE_FOR_SALE_DISPOSITION_ID = 'house-for-sale';
+export const NOT_SOLAR_USED_NYSERDA_DISPOSITION_ID = 'not-solar-used-nyserda';
 
 /** Knock statuses that should remain visible even without strong solar data. */
 export const KNOCK_STATUS_IDS = [
@@ -132,6 +144,7 @@ export const KNOCK_STATUS_IDS = [
   'renter',
   GO_BACK_DISPOSITION_ID,
   HOUSE_FOR_SALE_DISPOSITION_ID,
+  NOT_SOLAR_USED_NYSERDA_DISPOSITION_ID,
 ] as const;
 
 /** Dispositions that schedule a return visit and appear on Go Backs. */
