@@ -1,5 +1,6 @@
 import type { Lead } from "@/app/types";
 import { DEFAULT_DISPOSITIONS, type Disposition } from "@/app/types/disposition";
+import { withNyserdaDisposition } from "./nyserdaDisposition";
 import {
   knockEvents,
   type KnockEvent,
@@ -31,7 +32,7 @@ const memory = new Map<string, Map<string, LedgerRow>>();
 let activeAccount: string | null = null;
 /** Survives an in-memory restart in tests. The browser copy is localStorage. */
 let persistedUid: string | null = null;
-let dispositions: readonly Disposition[] = DEFAULT_DISPOSITIONS;
+let dispositions: readonly Disposition[] = withNyserdaDisposition(DEFAULT_DISPOSITIONS);
 
 function readPersistedUid(): string | null {
   if (persistedUid) return persistedUid;
@@ -171,14 +172,14 @@ function store(): LedgerStore {
 }
 
 export function setKnockLedgerDispositions(next: readonly Disposition[]): void {
-  dispositions = next.length ? next : DEFAULT_DISPOSITIONS;
+  dispositions = withNyserdaDisposition(next.length ? next : DEFAULT_DISPOSITIONS);
 }
 
 export function resetKnockLedgerForTests(): void {
   memory.clear();
   activeAccount = null;
   writePersistedUid(null);
-  dispositions = DEFAULT_DISPOSITIONS;
+  dispositions = withNyserdaDisposition(DEFAULT_DISPOSITIONS);
   connections.clear();
 }
 

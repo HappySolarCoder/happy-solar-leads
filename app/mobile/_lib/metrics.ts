@@ -1,10 +1,20 @@
 import type { Lead } from "@/app/types";
 import type { Disposition } from "@/app/types/disposition";
+import { NYSERDA_DISPOSITION_ID } from "@/app/mobile/_lib/nyserdaDisposition";
 import {
   countKnocks,
   type KnockCountOptions,
   type KnockEvent,
 } from "@/app/utils/knockCount";
+
+/** Latest-status conversation bucket. Not Home and return visits stay out. */
+const CONVERSATION_STATUSES = new Set([
+  "interested",
+  "not-interested",
+  NYSERDA_DISPOSITION_ID,
+  "appointment",
+  "sale",
+]);
 
 // Latest actor is still used for appointments and sales. Knocks use visit history.
 export function activityActor(lead: Lead): string | undefined {
@@ -51,8 +61,7 @@ export function summarizeActivity(
       continue;
     const status = String(lead.status || lead.disposition || "").toLowerCase();
     // Appointments and sales still follow the latest status. That is unchanged.
-    if (["interested", "appointment", "sale"].includes(status))
-      result.conversations++;
+    if (CONVERSATION_STATUSES.has(status)) result.conversations++;
     if (["appointment", "sale"].includes(status)) result.appointments++;
     if (status === "sale") result.sales++;
   }
