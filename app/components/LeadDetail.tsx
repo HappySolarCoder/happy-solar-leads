@@ -26,7 +26,7 @@ import { localParts } from '@/app/field/analysis';
 import { REDACTED_DOOR_NOTICE } from '@/app/field/closerScope';
 import { callerPopupExempt, ownershipBadge, pinIsMine, selectableDispositions, shouldWarnTerritory, territoryOwnershipOn, TERRITORY_WARNING } from '@/app/mobile/_lib/ownerCounts';
 
-import { DEFAULT_DISPOSITIONS, EMPOWER_BUMP_DISPOSITION_ID } from '@/app/types/disposition';
+import { DEFAULT_DISPOSITIONS, EMPOWER_BUMP_DISPOSITION_ID, NOT_SOLAR_USED_NYSERDA_DISPOSITION_ID } from '@/app/types/disposition';
 import EmpowerBumpForm from './EmpowerBumpForm';
 import { canOfferEmpowerBump, empowerContactPatch, type EmpowerBumpPayload } from '@/app/empower/bumpLogic';
 import { callButtonFollowsBump, deliverEmpowerBump, EMPOWER_BUMP_CHANGE, EMPOWER_PENDING_LABEL, empowerBumpPending, empowerNotice, finishEmpowerBump, formClosesAfterBump } from '@/app/empower/empowerBump';
@@ -1186,7 +1186,7 @@ function LeadDetailContent({ lead, relatedLeads, currentUser, onClose, onUpdate,
                     className="flex items-center justify-center gap-2 px-4 py-3 text-white rounded-lg font-medium transition-all disabled:opacity-50 hover:opacity-90"
                     style={{ backgroundColor: dispo.color }}
                   >
-                    <Icon className="w-4 h-4" />
+                    <Icon className={dispo.id === NOT_SOLAR_USED_NYSERDA_DISPOSITION_ID ? 'w-4 h-4 shrink-0 scale-125' : 'w-4 h-4'} />
                     {shortLabel || dispo.name}
                   </button>
                 );

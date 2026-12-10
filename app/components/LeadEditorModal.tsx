@@ -640,14 +640,19 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
               </p>
             )}
             {!infoSent ? (
-              <button
-                onClick={handleSendInfo}
-                disabled={isSending || blockedForAccount || cooldownUntil > now}
-                className="w-full px-4 py-3 bg-[#FF5F5A] hover:bg-[#E54E49] text-white rounded-lg font-semibold transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
-              >
-                <Send className="w-5 h-5" />
-                {isSaving ? 'Saving...' : isSending ? 'Sending...' : 'Send Info to Scheduling Manager'}
-              </button>
+              <>
+                {leadNeedsClaimBeforeContact(lead, signedInRep?.id || currentUser?.id || auth?.currentUser?.uid || '') ? (
+                  <p className="text-sm text-center text-[#4A5568]">Sending will claim this home to you.</p>
+                ) : null}
+                <button
+                  onClick={handleSendInfo}
+                  disabled={isSending || blockedForAccount || cooldownUntil > now}
+                  className="w-full px-4 py-3 bg-[#FF5F5A] hover:bg-[#E54E49] text-white rounded-lg font-semibold transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+                >
+                  <Send className="w-5 h-5" />
+                  {isSaving ? 'Saving...' : isSending ? 'Sending...' : 'Send Info to Scheduling Manager'}
+                </button>
+              </>
             ) : (
               <>
                 {/* Success Message */}
