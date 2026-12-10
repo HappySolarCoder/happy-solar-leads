@@ -1,12 +1,11 @@
 "use client";
 
 import LeadDetail from "@/app/components/LeadDetail";
-import { withNyserdaDisposition } from "@/app/mobile/_lib/nyserdaDisposition";
 import type { Lead, User } from "@/app/types";
 import { DEFAULT_DISPOSITIONS } from "@/app/types/disposition";
 
 // Fixture only. It does not sign in, read Firestore, or save a lead.
-const dispositions = withNyserdaDisposition(DEFAULT_DISPOSITIONS);
+const dispositions = DEFAULT_DISPOSITIONS;
 const rep = {
   id: "preview-rep",
   name: "Preview Rep",

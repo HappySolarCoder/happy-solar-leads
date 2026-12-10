@@ -1,15 +1,15 @@
 "use client";
 
-import {
-  NYSERDA_DISPOSITION,
-  NYSERDA_DISPOSITION_ID,
-  NYSERDA_DISPOSITION_LABEL,
-} from "@/app/mobile/_lib/nyserdaDisposition";
 import type { Lead } from "@/app/types";
+import {
+  DEFAULT_DISPOSITIONS,
+  NOT_SOLAR_USED_NYSERDA_DISPOSITION_ID,
+} from "@/app/types/disposition";
 import { fieldPinArtwork } from "@/app/utils/fieldPin";
 
-// The pin after the fixture door is marked Not solar / used NYSERDA.
+// The pin after the fixture door is marked Not Solar / Used NYSERDA.
 // No account and no Firestore write.
+const disposition = DEFAULT_DISPOSITIONS.find((row) => row.id === NOT_SOLAR_USED_NYSERDA_DISPOSITION_ID)!;
 const lead = {
   id: "fixture-door",
   name: "Sample Homeowner",
@@ -17,8 +17,8 @@ const lead = {
   city: "Rochester",
   state: "NY",
   zip: "14618",
-  status: NYSERDA_DISPOSITION_ID,
-  disposition: NYSERDA_DISPOSITION_LABEL,
+  status: NOT_SOLAR_USED_NYSERDA_DISPOSITION_ID,
+  disposition: disposition.name,
   lat: 43.16,
   lng: -77.61,
   createdAt: new Date("2026-12-10T15:00:00.000Z"),
@@ -26,7 +26,7 @@ const lead = {
 } as Lead;
 
 export default function NyserdaPinPreview() {
-  const pin = fieldPinArtwork(lead, NYSERDA_DISPOSITION, 18, true);
+  const pin = fieldPinArtwork(lead, disposition, 18, true);
   return (
     <main
       style={{
@@ -47,7 +47,7 @@ export default function NyserdaPinPreview() {
         FIXTURE · AFTER SELECTING
       </p>
       <img src={pin.url} alt={pin.label} width={pin.size * 3} height={pin.height * 3} />
-      <h1 style={{ margin: 0, fontSize: 22, textAlign: "center" }}>{NYSERDA_DISPOSITION_LABEL}</h1>
+      <h1 style={{ margin: 0, fontSize: 22, textAlign: "center" }}>{disposition.name}</h1>
       <p style={{ margin: 0, textAlign: "center" }}>18 Fixture Lane · Rochester, NY</p>
     </main>
   );

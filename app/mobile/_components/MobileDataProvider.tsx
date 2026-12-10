@@ -26,7 +26,6 @@ import {
   DEFAULT_DISPOSITIONS,
   type Disposition,
 } from "@/app/types/disposition";
-import { withNyserdaDisposition } from "../_lib/nyserdaDisposition";
 import { MobileLoading, MobileNotice } from "./MobileShell";
 import {
   observeMobileSession,
@@ -117,13 +116,8 @@ function useSharedMobileData() {
       active = false;
     };
   }, [scope]);
-  const loadedDispositions =
+  const dispositions =
     settings?.scope === scope ? settings.dispositions : DEFAULT_DISPOSITIONS;
-  // Firestore wins when the doc exists. The constant fills a missing doc only.
-  const dispositions = useMemo(
-    () => withNyserdaDisposition(loadedDispositions),
-    [loadedDispositions],
-  );
   useEffect(() => {
     setKnockLedgerDispositions(dispositions);
   }, [dispositions]);

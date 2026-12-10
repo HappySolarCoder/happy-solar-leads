@@ -1,9 +1,5 @@
 import type { Lead } from "../types";
 import type { Disposition } from "../types/disposition";
-import {
-  NYSERDA_DISPOSITION_ID,
-  NYSERDA_PIN_COLOR,
-} from "@/app/mobile/_lib/nyserdaDisposition";
 import { getAppointmentOutcome } from "./appointmentOutcome";
 
 const glyphs: Record<string, string> = {
@@ -76,12 +72,9 @@ export function fieldPinStyle(lead: Lead, disposition?: Disposition) {
   } else if (["do-not-knock", "do-not-contact", "dnc"].includes(status)) {
     kind = "stop";
     color = "#b44351";
-  } else if (status === "not-interested") {
+  } else if (status === "not-interested" || status === "not-solar-used-nyserda") {
     kind = "no";
     color = "#747983";
-  } else if (status === NYSERDA_DISPOSITION_ID) {
-    kind = "no";
-    color = NYSERDA_PIN_COLOR;
   }
   if (!expGoBack) color = safeColor(disposition?.color, color);
   const solar =
