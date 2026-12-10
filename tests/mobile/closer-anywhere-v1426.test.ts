@@ -441,7 +441,8 @@ test("D1-6 a redacted door renders no contact data and does not read the lead", 
   const fn = wrapper.slice(wrapper.indexOf("export default function LeadDetail"));
   assert.ok(fn.indexOf("if (redacted) return;") < fn.indexOf("getDoc("));
   assert.match(fn, /void getDoc\(doc\(db,'leads',id\)\)/);
-  assert.match(fn, /if\(summary && \(!full \|\| full\.id!==id\) && !error && isDeviceOnline\(\)\)return <MobileDialog title="Door details"/);
+  assert.match(fn, /if\(summary && !keepSummary && \(!full \|\| full\.id!==id\) && isDeviceOnline\(\)\)return <MobileDialog title="Door details"/);
+  assert.match(fn, /isPermissionDenied\(error\)/);
   assert.match(fn, /Loading door details…/);
   assert.match(fn, /if \(redacted\) return <LeadDetailContent \{\.\.\.props\} homeowner=\{undefined\} lead=\{props\.lead\} \/>/);
 });
