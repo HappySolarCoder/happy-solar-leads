@@ -206,12 +206,32 @@ test("loading territories is visible in the header only while areas are on", () 
   assert.match(shell, /Loading areas…/);
 });
 
-test("closers and setters are told team mode is their own territories; admin and manager are not", () => {
+test("closers and setters are told team mode is their own territories; admin and manager are not", async () => {
   const page = read("app/mobile/knocking/page.tsx");
   assert.match(page, /areaMode === 'team' && !\['admin', 'manager'\]\.includes\(currentUser\.role\)/);
   assert.match(page, /Your account shows its own territories only\./);
-  const route = read("app/api/team-areas/route.ts");
-  assert.match(route, /ownOnly/);
+  const source = read("app/api/team-areas/route.ts");
+  const start = source.indexOf("const everyone = role === 'admin';");
+  const end = source.indexOf("let territoryDocs");
+  assert.ok(start > 0 && end > start);
+  const body = source.slice(start, end)
+    .replace("let scopeIds: string[] | null = null;", "let scopeIds = null;")
+    .replace("let userDocs: { id: string; data: Record<string, unknown> }[];", "let userDocs;")
+    .replaceAll(" as Record<string, unknown>", "");
+  const AsyncFunction = Object.getPrototypeOf(async function () { /* scope runner */ }).constructor as new (
+    ...args: string[]
+  ) => (role: string, uid: string, user: { team?: string; name?: string }) => Promise<{ scopeIds: string[] | null; userDocs: string[] }>;
+  const scope = new AsyncFunction(
+    "role",
+    "uid",
+    "user",
+    `${body}\nreturn { scopeIds, userDocs: userDocs.map((row) => row.id) };`,
+  );
+  for (const [role, uid] of [["setter", "setter-1"], ["closer", "closer-1"]] as const) {
+    const result = await scope(role, uid, { team: "East", name: "Fixture" });
+    assert.deepEqual(result.scopeIds, [uid], role);
+    assert.deepEqual(result.userDocs, [uid], role);
+  }
 });
 
 test("A1 native team-areas accepts a large string or object body and sends the android build headers", async () => {
@@ -287,14 +307,14 @@ test("A4 the areas menu ignores an inside pointer and closes on an outside point
   assert.equal(items.match(/onAreaMode\?\.\(mode\)/g)?.length, 1);
 });
 
-test("release 14.43 build 189 is the same number in the app, iOS and Android", () => {
-  assert.equal(release.version, "14.43");
-  assert.equal(release.build, 189);
+test("release 14.44 build 190 is the same number in the app, iOS and Android", () => {
+  assert.equal(release.version, "14.44");
+  assert.equal(release.build, 190);
   const project = read("ios/App/App.xcodeproj/project.pbxproj");
-  assert.deepEqual([...project.matchAll(/MARKETING_VERSION = ([0-9.]+);/g)].map((match) => match[1]), ["14.43", "14.43"]);
-  assert.deepEqual([...project.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((match) => match[1]), ["189", "189"]);
+  assert.deepEqual([...project.matchAll(/MARKETING_VERSION = ([0-9.]+);/g)].map((match) => match[1]), ["14.44", "14.44"]);
+  assert.deepEqual([...project.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((match) => match[1]), ["190", "190"]);
   const gradle = read("android/app/build.gradle");
-  assert.match(gradle, /versionName "14\.43"/);
-  assert.match(gradle, /versionCode 189\b/);
-  assert.match(read("tests/mobile/silent-sync-v1418.test.ts"), /X-Raydar-Build"\], "189"/);
+  assert.match(gradle, /versionName "14\.44"/);
+  assert.match(gradle, /versionCode 190\b/);
+  assert.match(read("tests/mobile/silent-sync-v1418.test.ts"), /X-Raydar-Build"\], "190"/);
 });

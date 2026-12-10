@@ -51,16 +51,16 @@ function payload(patch: Partial<EmpowerBumpPayload> = {}): EmpowerBumpPayload {
   };
 }
 
-test("release 14.43 build 189 is the same number in the app, iOS, and Android", () => {
+test("release 14.44 build 190 is the same number in the app, iOS, and Android", () => {
   const release = JSON.parse(read("app/mobile/_lib/release.json"));
-  assert.equal(release.version, "14.43");
-  assert.equal(release.build, 189);
+  assert.equal(release.version, "14.44");
+  assert.equal(release.build, 190);
   const project = read("ios/App/App.xcodeproj/project.pbxproj");
-  assert.deepEqual([...project.matchAll(/MARKETING_VERSION = ([0-9.]+);/g)].map((m) => m[1]), ["14.43", "14.43"]);
-  assert.deepEqual([...project.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((m) => m[1]), ["189", "189"]);
+  assert.deepEqual([...project.matchAll(/MARKETING_VERSION = ([0-9.]+);/g)].map((m) => m[1]), ["14.44", "14.44"]);
+  assert.deepEqual([...project.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((m) => m[1]), ["190", "190"]);
   const gradle = read("android/app/build.gradle");
-  assert.match(gradle, /versionName "14\.43"/);
-  assert.match(gradle, /versionCode 189\b/);
+  assert.match(gradle, /versionName "14\.44"/);
+  assert.match(gradle, /versionCode 190\b/);
 });
 
 test("the form closes only when the office call was attempted, and also after a queued sign-in draft", () => {

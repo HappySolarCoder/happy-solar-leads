@@ -40,7 +40,21 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-.vercel
+# Hot-lead import sidecars. Addresses must not be committed.
+*.geocode-cache.json
+*.needs-review.csv
+
+# Scratch scripts and pages that hardcoded a Google API key (leaked Feb 2026). Never commit these;
+# read keys from process.env.GOOGLE_API_KEY instead.
+/test-solar-api-fields.js
+/test-route.js
+/test-solar.html
+/debug-console.html
+/quick-test.html
+/react-path-test.html
+/simple-test.html
+/test-upload.html
+/upload-diagnostic.html
 
 # Native build staging and signing material
 /.mobile-build/

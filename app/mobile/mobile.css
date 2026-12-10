@@ -1797,6 +1797,7 @@ html[data-native] .raydar-mobile .rt-shell { height: var(--app-height); padding-
 
 /* Selection never swaps/removes the underlying marker image or its tap target. */
 .field-pin.is-selected::after { content: ""; position: absolute; inset: 1px; border: 2px solid #f0bc18; border-radius: 12px; pointer-events: none; }
+.pin-fan-leader, .pin-fan-dot { pointer-events: none !important; }
 .rm-section-heading :is(button, a) { min-height: 44px; padding: 6px 2px 6px 10px; }
 
 /* v8 field controls */

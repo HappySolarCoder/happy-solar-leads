@@ -1,5 +1,6 @@
 // Lead and User Types
 import { DEFAULT_DISPOSITIONS } from './disposition';
+import type { GpsUnverifiedReason } from '@/app/utils/gpsRule';
 
 // LeadStatus is now dynamic - can be any disposition ID from Firestore
 export type LeadStatus = string;
@@ -44,6 +45,7 @@ export interface User {
   lastLogin?: Date;
   // Territory (for lead assignment - DO NOT confuse with Team)
   territory?: string;
+  // Set when Bloom provisions a temporary password. The signed-in user may set this to false only.
   mustChangePassword?: boolean;
   // Team (for user organization - e.g., Rochester, Buffalo)
   team?: string;
@@ -120,6 +122,8 @@ export interface Lead {
   // Auto-assignment fields
   assignedTo?: string;        // Setter ID auto-assigned to
   assignedAt?: Date;          // When auto-assigned
+  territoryId?: string;       // Territory that last assigned this pin (server-written; web reassignment clears or restamps it)
+  territoryAssignedBy?: string;
   autoAssigned?: boolean;     // Was this lead auto-assigned?
   lastAssignedTo?: string;    // Previous assignee (for stale reassignment)
   // Objection tracking
@@ -133,10 +137,11 @@ export interface Lead {
   knockGpsAccuracy?: number;     // GPS accuracy in meters
   knockGpsTimestamp?: Date;      // Timestamp of GPS capture
   knockDistanceFromAddress?: number; // Distance from address in meters
-  /** True when the knock satisfied the shared radius and accuracy rule. */
+  /** Written by the dispo route and direct knocks. Reps do not see this.
+   *  Clients send other only for a usable fix whose lead has no coordinates.
+   */
   gpsVerified?: boolean;
-  /** Why an unverified knock still saved. Absent when gpsVerified is true. */
-  gpsUnverifiedReason?: "no_fix" | "stale" | "low_accuracy" | "reduced_accuracy" | "out_of_area" | "too_far" | "other";
+  gpsUnverifiedReason?: GpsUnverifiedReason;
   /** Meters from the point the map showed, when a fix exists. */
   gpsDistanceM?: number;
   // Easter Eggs
@@ -219,7 +224,7 @@ export interface LeadDispositionHistoryEntry {
   /** Bounded copy of the GPS flag. Hidden from the rep. Same shape as PR #170 gpsFlagOf. */
   gpsFlag?: {
     gpsVerified: boolean;
-    gpsUnverifiedReason?: "no_fix" | "stale" | "low_accuracy" | "reduced_accuracy" | "out_of_area" | "too_far" | "other";
+    gpsUnverifiedReason?: GpsUnverifiedReason;
     gpsDistanceM?: number;
   };
   field?: import("@/app/field/types").FieldObservation;

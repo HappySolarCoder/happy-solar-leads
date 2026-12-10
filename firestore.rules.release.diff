@@ -1,0 +1,34 @@
+--- live-rules-20261202.rules (33b81fcb = cbedbfd)
++++ firestore.rules.release	2026-12-02 16:08:41.373363231 -0700
+@@ -1,3 +1,8 @@
++// RELEASE RULES CANDIDATE. NOT DEPLOYED.
++// Built on the LIVE ruleset (33b81fcb, created 2026-10-17 8:41 AM AZ; byte-identical to cbedbfd / #165) plus exactly two
++// added blocks: serverSettings (deny-all) and territoryRequests. Nothing else differs from live; see firestore.rules.release.diff.
++// #171 and #187 rules are NOT included: none of the new builds depends on them (see docs/territory-release-plan.md).
++// firestore.rules in this repo is the development ruleset (live + #171 + #187 + more) and is intentionally left alone.
+ rules_version = '2';
+ service cloud.firestore {
+   match /databases/{database}/documents {
+@@ -432,6 +437,22 @@
+       allow get, create, update, delete: if false;
+     }
+ 
++    // ====================== SERVER SETTINGS (added by the territory-requests release) ======================
++    // Server-only. The notification webhook lives in serverSettings/notifications and is read and written by the
++    // Admin SDK only (/api/notifications/discord, /api/empower-bump, /api/admin/settings). Nobody reads it from a client.
++    match /serverSettings/{docId} {
++      allow read, write: if false;
++    }
++
++    // ====================== TERRITORY REQUESTS (added by the territory-requests release) ======================
++    // Created ONLY by POST /api/territory-requests (Admin SDK: cap of 3 open per user, name from the profile, test and
++    // demo accounts refused, every corner validated). Rules cannot count, so a client create would bypass the cap.
++    // A requester reads their own (query by requesterUid, ordered by createdAt); admins read all. No client updates or deletes.
++    match /territoryRequests/{requestId} {
++      allow read: if isAdmin() || (approvedActive() && resource.data.requesterUid == uid());
++      allow create, update, delete: if false;
++    }
++
+     // ====================== DEFAULT DENY (critical security rule) ======================
+     match /{document=**} {
+       allow read, write: if false;

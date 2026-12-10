@@ -30,7 +30,9 @@ import { mapLeadDoc } from "../../app/utils/firestore";
 import { countKnocks, type KnockEvent } from "../../app/utils/knockCount";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const BASE = "17dfd28c2d1a41ce25eeddfc4d25db118019594c";
+// 14.44 merges origin/main, so this guard covers the mobile commits after that
+// merge. The older base would flag every server file main already shipped.
+const BASE = "75ca4f692972be3ccb21d655f425c2aea1e696c6";
 const UID = "closer-1";
 const KNOCK_COUNT_SHA = "a00be3335708b5b54605b08f11bd37fb9fa5ada20e3c0cb428d57b58bf1dd226";
 const SQUARE = [
@@ -441,7 +443,8 @@ test("D1-6 a redacted door renders no contact data and does not read the lead", 
   const fn = wrapper.slice(wrapper.indexOf("export default function LeadDetail"));
   assert.ok(fn.indexOf("if (redacted) return;") < fn.indexOf("getDoc("));
   assert.match(fn, /void getDoc\(doc\(db,'leads',id\)\)/);
-  assert.match(fn, /if\(summary && \(!full \|\| full\.id!==id\) && !error && isDeviceOnline\(\)\)return <MobileDialog title="Door details"/);
+  assert.match(fn, /if\(summary && !keepSummary && \(!full \|\| full\.id!==id\) && isDeviceOnline\(\)\)return <MobileDialog title="Door details"/);
+  assert.match(fn, /isPermissionDenied\(error\)/);
   assert.match(fn, /Loading door details…/);
   assert.match(fn, /if \(redacted\) return <LeadDetailContent \{\.\.\.props\} homeowner=\{undefined\} lead=\{props\.lead\} \/>/);
 });
@@ -651,16 +654,16 @@ test("D1-12 a closer knock on another rep's redacted pin counts once", () => {
   assert.equal(countKnocks([lead], DEFAULT_DISPOSITIONS, { userId: "closer-1", ledger }), 1);
 });
 
-test("V1 and V2 release 14.43 build 189 matches and the diff stays off the server", () => {
+test("V1 and V2 release 14.44 build 190 matches and the diff stays off the server", () => {
   const release = JSON.parse(read("app/mobile/_lib/release.json"));
-  assert.equal(release.version, "14.43");
-  assert.equal(release.build, 189);
+  assert.equal(release.version, "14.44");
+  assert.equal(release.build, 190);
   const project = read("ios/App/App.xcodeproj/project.pbxproj");
-  assert.deepEqual([...project.matchAll(/MARKETING_VERSION = ([0-9.]+);/g)].map((match) => match[1]), ["14.43", "14.43"]);
-  assert.deepEqual([...project.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((match) => match[1]), ["189", "189"]);
+  assert.deepEqual([...project.matchAll(/MARKETING_VERSION = ([0-9.]+);/g)].map((match) => match[1]), ["14.44", "14.44"]);
+  assert.deepEqual([...project.matchAll(/CURRENT_PROJECT_VERSION = (\d+);/g)].map((match) => match[1]), ["190", "190"]);
   const gradle = read("android/app/build.gradle");
-  assert.match(gradle, /versionName "14\.43"/);
-  assert.match(gradle, /versionCode 189\b/);
+  assert.match(gradle, /versionName "14\.44"/);
+  assert.match(gradle, /versionCode 190\b/);
   const hash = createHash("sha256").update(read("app/utils/knockCount.ts")).digest("hex");
   assert.equal(hash, KNOCK_COUNT_SHA);
   const names = changedNames();

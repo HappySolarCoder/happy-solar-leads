@@ -1,12 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
+import { FieldValue, type QuerySnapshot } from "firebase-admin/firestore";
 import type { adminAuth, adminDb } from "../firebase-admin";
 import { DEFAULT_DISPOSITIONS } from "@/app/types/disposition";
 import { cleanConfig } from "@/app/field/config";
 import { localParts, pilotFlags } from "@/app/field/analysis";
 import {
-  isProximityRequired,
-  PROXIMITY_MAX_DISTANCE_METERS,
-} from "../proximityEnforcement";
+  decideKnockGps,
+  finitePoint,
+  gpsFlagOf,
+  isAreaExemptRole,
+  type AreaPolygons,
+  type KnockFix,
+} from "@/app/utils/gpsRule";
 import type { FieldMutation, FieldObservation } from "@/app/field/types";
 
 export function fieldFail(message: string, status = 400): never {
@@ -49,13 +54,54 @@ export function fieldAuth(deps: { adminAuth: typeof adminAuth }) {
 }
 const cleanText = (x: unknown, max: number) =>
   typeof x === "string" ? x.slice(0, max) : "";
-const distance = (a: number, b: number, c: number, d: number) => {
-  const r = Math.PI / 180,
-    s =
-      Math.sin(((c - a) * r) / 2) ** 2 +
-      Math.cos(a * r) * Math.cos(c * r) * Math.sin(((d - b) * r) / 2) ** 2;
-  return 6371000 * 2 * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s));
-};
+const TERRITORY_PAGE = 200;
+/** Existing cap for knock and handoff. Notes use NOTES_BODY_MAX. */
+const OTHER_BODY_MAX = 30_000;
+const NOTES_BODY_MAX = 256 * 1024;
+const NOTES_TEXT_MAX = 100_000;
+
+function ownsLead(lead: Record<string, unknown>, uid: string): boolean {
+  if (lead.claimedBy === uid) return true;
+  if (lead.assignedTo === uid) return true;
+  return lead.setterId === uid && lead.source === "manually-added";
+}
+
+/** Same id predicate as the dispo route's direct territories/{id} read. */
+function validTerritoryId(id: string): boolean {
+  return id.length > 0 && id.length <= 1500 && !id.includes("/") && id !== "." && id !== "..";
+}
+
+function polygonOf(value: unknown): Array<{ lat: number; lng: number }> | null {
+  if (!Array.isArray(value) || value.length < 3) return null;
+  const points: Array<{ lat: number; lng: number }> = [];
+  for (const point of value) {
+    if (!point || typeof point !== "object") return null;
+    const lat = (point as { lat?: unknown }).lat;
+    const lng = (point as { lng?: unknown }).lng;
+    if (typeof lat !== "number" || typeof lng !== "number") return null;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    points.push({ lat, lng });
+  }
+  return points;
+}
+
+/** A present gps object that is not a usable fix is no_fix. Never a 409. */
+function knockFix(gps: FieldObservation["gps"] | undefined): KnockFix | "absent" | "malformed" {
+  if (!gps) return "absent";
+  const point = finitePoint(gps.lat, gps.lng);
+  const capturedAtMs = typeof gps.timestamp === "string" ? Date.parse(gps.timestamp) : Number.NaN;
+  if (
+    !point ||
+    typeof gps.accuracy !== "number" ||
+    !Number.isFinite(gps.accuracy) ||
+    gps.accuracy < 0 ||
+    gps.accuracy > 100_000 ||
+    !Number.isFinite(capturedAtMs)
+  ) {
+    return "malformed";
+  }
+  return { ...point, accuracyM: gps.accuracy, capturedAtMs };
+}
 
 export function createFieldHandlers(deps: {
   adminAuth: typeof adminAuth;
@@ -80,13 +126,23 @@ export function createFieldHandlers(deps: {
     try {
       const uid = await actor(req),
         raw = await req.text();
-      if (raw.length > 30000) fieldFail("This field update is too large.", 413);
+      if (raw.length > NOTES_BODY_MAX) fieldFail("This field update is too large.", 413);
       let m: FieldMutation;
       try {
         m = JSON.parse(raw);
       } catch {
+        if (raw.length > OTHER_BODY_MAX) fieldFail("This field update is too large.", 413);
         return fieldFail("Invalid field update.");
       }
+      if ((!m || m.kind !== "notes") && raw.length > OTHER_BODY_MAX)
+        fieldFail("This field update is too large.", 413);
+      if (
+        m &&
+        m.kind === "notes" &&
+        ((typeof m.notes === "string" && m.notes.length > NOTES_TEXT_MAX) ||
+          (typeof m.baseNotes === "string" && m.baseNotes.length > NOTES_TEXT_MAX))
+      )
+        return fieldJson({ reason: "payload_too_large" }, 413);
       if (
         !m ||
         !fieldId(m.id) ||
@@ -95,6 +151,14 @@ export function createFieldHandlers(deps: {
         !["knock", "notes", "handoff"].includes(m.kind)
       )
         fieldFail("Invalid field update.");
+      // Same guard as /api/field/dispo: a blank note is a clear only when the
+      // client says so. The transaction below still requires baseNotes to match.
+      if (m.kind === "notes" && typeof m.notes === "string") {
+        if (m.clearNotes === true && m.notes !== "")
+          return fieldJson({ error: "Clearing notes must send empty notes.", reason: "notes_clear_mismatch" }, 400);
+        if (m.clearNotes !== true && m.notes.trim() === "")
+          return fieldJson({ error: "Notes are empty. Clear them on purpose to save.", reason: "notes_empty" }, 400);
+      }
       const db = deps.adminDb(),
         ref = db.collection("leads").doc(m.leadId),
         at = new Date(m.createdAt),
@@ -117,17 +181,26 @@ export function createFieldHandlers(deps: {
         if (!activeFieldUser(u)) fieldFail("This account is not active.", 403);
         if (!l || l.historicalTerritoryPin)
           fieldFail("This door is no longer available.", 404);
-        const owner = l.claimedBy || l.assignedTo || l.setterId;
-        let allowed = u!.role === "admin" || owner === uid;
-        if (!allowed && u!.role === "manager" && fieldId(owner)) {
-          const ownerSnap = await tx.get(db.collection("users").doc(owner));
-          allowed = !!u!.team && ownerSnap.data()?.team === u!.team;
+        const role = String(u!.role || "");
+        let allowed = role === "admin" || role === "manager" || ownsLead(l, uid);
+        if (!allowed && typeof l.territoryId === "string" && validTerritoryId(l.territoryId)) {
+          const territorySnap = await tx.get(db.collection("territories").doc(l.territoryId));
+          const territory = territorySnap.data() || {};
+          allowed = territorySnap.exists === true && territory.userId === uid;
         }
         if (!allowed)
           fieldFail(
             "This door is no longer assigned to you or your team. The draft is retained for review.",
             403,
           );
+        let areaPage: QuerySnapshot | null = null;
+        const loadAreaPage = async () => {
+          if (areaPage) return areaPage;
+          areaPage = await tx.get(
+            db.collection("territories").where("userId", "==", uid).limit(TERRITORY_PAGE),
+          );
+          return areaPage;
+        };
         const cfg = cleanConfig(configSnap.data()),
           pilot = pilotFlags(cfg, uid);
         if (!pilot.flags.capture)
@@ -159,11 +232,7 @@ export function createFieldHandlers(deps: {
           ],
         };
         if (m.kind === "notes") {
-          if (
-            typeof m.notes !== "string" ||
-            m.notes.length > 10000 ||
-            typeof m.baseNotes !== "string"
-          )
+          if (typeof m.notes !== "string" || typeof m.baseNotes !== "string")
             fieldFail("Notes must be under 10,000 characters.");
           if ((l.notes || "") !== m.baseNotes)
             fieldFail(
@@ -210,7 +279,7 @@ export function createFieldHandlers(deps: {
             ["claimed", "unclaimed"].includes(m.status)
           )
             fieldFail("Use the existing assignment tool to change ownership.");
-          if (l.status !== m.baseStatus)
+          if (m.baseStatus != null && l.status !== m.baseStatus)
             fieldFail(
               "This pin changed while you were offline. Review the current outcome before saving.",
               409,
@@ -262,49 +331,61 @@ export function createFieldHandlers(deps: {
             f.previewShown = true;
           if (pilot.flags.proof && rawObservation.proofShown === true)
             f.proofShown = true;
-          const gps = rawObservation.gps;
-          const validGps =
-            gps &&
-            Number.isFinite(gps.lat) &&
-            Math.abs(gps.lat) <= 90 &&
-            Number.isFinite(gps.lng) &&
-            Math.abs(gps.lng) <= 180 &&
-            Number.isFinite(gps.accuracy) &&
-            gps.accuracy >= 0 &&
-            Math.abs(Date.parse(gps.timestamp) - at.getTime()) < 2 * 60000;
-          const hasLocation = Number.isFinite(l.lat) && Number.isFinite(l.lng);
-          const dist =
-            validGps && hasLocation
-              ? distance(gps.lat, gps.lng, l.lat, l.lng)
-              : undefined;
-          if (
-            d!.countsAsDoorKnock &&
-            isProximityRequired(
-              u as Parameters<typeof isProximityRequired>[0],
-            ) &&
-            (!validGps ||
-              !hasLocation ||
-              dist! > PROXIMITY_MAX_DISTANCE_METERS ||
-              gps!.accuracy > 100)
-          )
-            fieldFail(
-              "Location could not verify this knock within 50 meters of the door. The draft is kept for review.",
-              409,
-            );
-          if (validGps) {
+          const fix = knockFix(rawObservation.gps);
+          let polygons: AreaPolygons | undefined;
+          if (fix !== "absent" && fix !== "malformed" && !isAreaExemptRole(role)) {
+            const territorySnap = await loadAreaPage();
+            if (territorySnap.size >= TERRITORY_PAGE) {
+              console.log("[field-work] territories_truncated 1");
+              polygons = "unknown";
+            } else {
+              const counted: Array<Array<{ lat: number; lng: number }>> = [];
+              for (const doc of territorySnap.docs) {
+                const data = doc.data() || {};
+                if (data.archived) continue;
+                const polygon = polygonOf(data.polygon);
+                if (polygon) counted.push(polygon);
+              }
+              polygons = counted;
+            }
+          }
+          const decision = decideKnockGps({
+            fix,
+            actionAtMs: at.getTime(),
+            reference: finitePoint(l.lat, l.lng),
+            role,
+            polygons,
+          });
+          const clear = () => FieldValue.delete();
+          Object.assign(patch, {
+            gpsVerified: decision.gpsVerified,
+            // Clients send other only for a usable fix whose lead has no coordinates.
+            gpsUnverifiedReason: decision.gpsUnverifiedReason ?? clear(),
+            gpsDistanceM: decision.gpsDistanceM ?? clear(),
+          });
+          if (decision.keepFix && fix !== "absent" && fix !== "malformed" && rawObservation.gps) {
+            const gps = rawObservation.gps;
             f.gps = {
               lat: gps.lat,
               lng: gps.lng,
               accuracy: gps.accuracy,
               timestamp: gps.timestamp,
-              ...(dist !== undefined ? { distance: dist } : {}),
+              ...(decision.gpsDistanceM != null ? { distance: decision.gpsDistanceM } : {}),
             };
             Object.assign(patch, {
               knockGpsLat: gps.lat,
               knockGpsLng: gps.lng,
               knockGpsAccuracy: gps.accuracy,
               knockGpsTimestamp: new Date(gps.timestamp),
-              ...(dist !== undefined ? { knockDistanceFromAddress: dist } : {}),
+              knockDistanceFromAddress: decision.gpsDistanceM ?? clear(),
+            });
+          } else {
+            Object.assign(patch, {
+              knockGpsLat: clear(),
+              knockGpsLng: clear(),
+              knockGpsAccuracy: clear(),
+              knockGpsTimestamp: clear(),
+              knockDistanceFromAddress: clear(),
             });
           }
           Object.assign(patch, {
@@ -317,6 +398,7 @@ export function createFieldHandlers(deps: {
                 timestamp: at,
                 userId: uid,
                 userName: cleanText(u!.name, 150),
+                gpsFlag: gpsFlagOf(decision),
                 field: f,
               },
               ...history,

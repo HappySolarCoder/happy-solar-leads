@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { 
-  Menu, X, Shield, Map, Users, Filter, LogOut, ChevronRight, BarChart3, Calendar, Layers
+  Menu, X, Shield, Map, Users, Filter, LogOut, ChevronRight, BarChart3, Calendar, Layers, KeyRound, ExternalLink
 } from 'lucide-react';
 import { User, canManageUsers, canAssignLeads, canSeeAllLeads } from '@/app/types';
 import { HOT_FILTER_BADGE, type HotPinFilter } from '@/app/hotLeads/filter';
@@ -11,6 +11,7 @@ import { HotLeadFilterSection } from '@/app/hotLeads/HotLeadFilterSection';
 import { getDispositionsAsync } from '@/app/utils/dispositions';
 import { signOut } from 'firebase/auth';
 import { auth } from '@/app/utils/firebase';
+import { BLOOM_URL } from '@/app/utils/bloom';
 
 interface AppMenuProps {
   currentUser: User | null;
@@ -186,6 +187,19 @@ export default function AppMenu({
               </div>
             </div>
           </div>
+
+          {/* Open Bloom: everyone, pinned in the header so it never needs a scroll.
+              A real link in a new tab keeps Raydar open, also as an installed web app. */}
+          <a
+            href={BLOOM_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => setIsOpen(false)}
+            className="mt-3 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-lg border border-[#E2E8F0] bg-white px-4 py-3 font-semibold text-[#2D3748] no-underline hover:bg-[#F7FAFC]"
+          >
+            <ExternalLink className="h-5 w-5 text-[#FF5F5A]" />
+            Open Bloom
+          </a>
         </div>
 
         {/* Menu Items */}
@@ -343,8 +357,25 @@ export default function AppMenu({
             ))}
           </div>
 
-          {/* Logout Section */}
-          <div className="p-4 border-t border-[#E2E8F0]">
+          {/* Account */}
+          <div className="p-4 border-t border-[#E2E8F0] space-y-2">
+            <button
+              type="button"
+              onClick={() => {
+                router.push('/change-password');
+                setIsOpen(false);
+              }}
+              className="w-full flex items-center gap-3 p-4 hover:bg-[#F7FAFC] border border-transparent hover:border-[#E2E8F0] rounded-lg transition-all duration-150"
+            >
+              <div className="p-2.5 bg-[#F7FAFC] rounded-lg">
+                <KeyRound className="w-5 h-5 text-[#718096]" />
+              </div>
+              <div className="flex-1 text-left min-w-0">
+                <div className="font-semibold text-[#2D3748] truncate">Change password</div>
+                <div className="text-xs text-[#718096] truncate">Update your sign-in password</div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-[#E2E8F0] flex-shrink-0" />
+            </button>
             <button
               type="button"
               onClick={async () => {

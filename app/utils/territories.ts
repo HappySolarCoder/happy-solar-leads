@@ -1,21 +1,19 @@
 import { collection, addDoc, getDocs, query, orderBy, deleteDoc, doc } from 'firebase/firestore';
 import { db } from './firebase';
-import { Territory, TerritoryPoint } from '@/app/types/territory';
+import { Territory } from '@/app/types/territory';
 
+// The web territory tool creates areas through createTerritoryViaApi (A-10).
+// Lead Management on this mobile line still saves a polygon with this helper.
 export async function saveTerritory(territory: Omit<Territory, 'id'>): Promise<string> {
   if (!db) throw new Error('Firestore not initialized');
-  
+
   const territoriesRef = collection(db, 'territories');
-  
-  // Convert polygon to Firestore-compatible format (already objects)
   const firestoreData = {
     ...territory,
     polygon: territory.polygon.map(p => ({ lat: p.lat, lng: p.lng })),
     createdAt: territory.createdAt.toISOString(),
   };
-  
   const docRef = await addDoc(territoriesRef, firestoreData);
-  
   return docRef.id;
 }
 
