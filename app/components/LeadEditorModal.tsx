@@ -17,6 +17,7 @@ import { CONTACT_OWNER_ONLY_MESSAGE,
   sendInfoMayWriteContact,
 } from '@/app/field/sendInfoGate';
 import { saveLeadAsync, getCurrentUserAsync, invalidateLeadsCache } from '@/app/utils/storage';
+import { leadNeedsClaimBeforeContact, submitUnreadPinScheduling } from '@/app/field/unreadPinScheduling';
 import { getAdminSettingsAsync } from '@/app/utils/adminSettings';
 import { cachedTerritoryIds } from '@/app/hooks/useTeamAreasOverlay';
 import { auth } from '@/app/utils/firebase';
@@ -137,6 +138,15 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
   const parkedNotesMessage = parkedNotesNotice(pendingDrafts, lead.id);
   const clockNotice = phoneClockNotice(pendingDrafts, lead.id);
 
+  // A map summary can be missing the full notes. Contact fields on that row are
+  // complete; notes are not, so a save must not replace the stored notes.
+  const mapSummary = Boolean((lead as Lead & { mobileSummary?: boolean }).mobileSummary);
+  const summaryNotesHeld = (form: { notes: string }) => mapSummary && (form.notes || '') !== (lead.notes || '');
+  const withoutSummaryNotes = <T extends { notes: string }>(form: T): T => (
+    summaryNotesHeld(form) ? { ...form, notes: lead.notes || '' } : form
+  );
+  const SUMMARY_NOTES_NOTE = 'These notes are only the short map copy, so they were not saved. The rest of this form still saves and sends.';
+
   const mayWriteContact = (form: typeof formData, actor: User | null) => {
     if (!actor) return false;
     return sendInfoMayWriteContact(DIRECT_MOBILE_WRITES, lead, actor.id, actor.role, {
@@ -149,7 +159,8 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
     notesBlocked: boolean,
     actor: User | null = signedInRep || currentUser,
   ): Promise<{ contactSkipped: boolean }> => {
-    const form = notesBlocked ? { ...formData, notes: lead.notes || '' } : formData;
+    const form = withoutSummaryNotes(notesBlocked ? { ...formData, notes: lead.notes || '' } : formData);
+    if (summaryNotesHeld(formData)) setNotesNotice(SUMMARY_NOTES_NOTE);
     const mayWrite = mayWriteContact(form, actor);
     if (saveLeadPatch) {
       if (DIRECT_MOBILE_WRITES) {
@@ -225,14 +236,19 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
         setSendNotice(PENDING_FIELD_WORK_MESSAGE);
         return;
       }
-      const built = buildSchedulingPayload(formData, lead, fieldContext);
+      // An unclaimed summary is claimed and saved before the post. Notes on that
+      // short map copy are not part of the payload, so the key matches what is sent.
+      const claimFirst = Boolean(uid) && leadNeedsClaimBeforeContact(lead, uid);
+      const formForSend = claimFirst ? withoutSummaryNotes(formData) : formData;
+      if (claimFirst && summaryNotesHeld(formData)) setNotesNotice(SUMMARY_NOTES_NOTE);
+      const built = buildSchedulingPayload(formForSend, lead, fieldContext);
       if (!built.ok) {
         alert(built.message);
         return;
       }
       // Minted at tap time, before any await (user lookup, save, token). Same key for every retry of this send.
       // Keyed by the signed-in account and this pin so a restart after an ambiguous send still reuses it.
-      sendIntents.current = sendIntentsFor(signedInRep?.id || auth?.currentUser?.uid || '', lead.id);
+      sendIntents.current = sendIntentsFor(uid, lead.id);
       const idempotencyKey = sendIntents.current.begin(built.payload);
 
       let user = signedInRep || currentUser;
@@ -246,6 +262,53 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
       }
       if (!user || (mobileMode && auth?.currentUser?.uid !== user.id)) {
         setSendNotice(SIGN_IN_AGAIN_MESSAGE);
+        return;
+      }
+
+      // Unclaimed solar-data and home-data pins cannot be read or contact-edited
+      // until this rep claims them. Claim, then save, then send once.
+      if (leadNeedsClaimBeforeContact(lead, user.id)) {
+        const actedAt = new Date();
+        const result = await submitUnreadPinScheduling({
+          lead,
+          form: formForSend,
+          actor: user,
+          at: actedAt,
+          fieldContext,
+          post: async (payload) => {
+            const outcome = await sendScheduling(payload, {
+              accountId: uid,
+              idempotencyKey,
+              getToken: async (forceRefresh) => {
+                const current = auth?.currentUser;
+                if (!current) throw new Error('signed-out');
+                return current.getIdToken(forceRefresh);
+              },
+            });
+            if (outcome.status === 'sent') return { status: 'sent' };
+            if (outcome.status === 'ambiguous') return { status: 'ambiguous', message: outcome.message };
+            if (outcome.status === 'blocked') {
+              setAccountBlocked(true);
+              return { status: 'error', message: outcome.message };
+            }
+            if (outcome.status === 'invalid') return { status: 'error', message: outcome.message };
+            if (outcome.status === 'rateLimited') {
+              const until = Date.now() + outcome.retryAfterSec * 1000;
+              setCooldownUntil(until);
+              setNow(Date.now());
+              return { status: 'retryable', message: outcome.message };
+            }
+            return { status: 'retryable', message: outcome.message };
+          },
+        });
+        if (result.sent) {
+          sendIntents.current.complete();
+          setInfoSent(true);
+          if (shouldOpenSchedulingCallPrompt('ok')) setShowCallPrompt(true);
+          void onInfoSent?.().catch(() => {});
+        } else if (result.message) {
+          setSendNotice(result.message);
+        }
         return;
       }
 

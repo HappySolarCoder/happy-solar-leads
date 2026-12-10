@@ -54,6 +54,7 @@ import { Disposition, getDispositionsAsync, isScheduledGoBackStatus } from '@/ap
 import { checkEasterEggTrigger } from '@/app/utils/easterEggs';
 import { awardSolarMadnessAsync } from '@/app/utils/solarMadness';
 import { auth, db } from '@/app/utils/firebase';
+import { isPermissionDenied } from '@/app/utils/permissionDenied';
 import { doc, getDoc } from 'firebase/firestore';
 import { mapLeadDoc } from '@/app/utils/firestore';
 import MobileDialog from '@/app/mobile/_components/MobileDialog';
@@ -1124,7 +1125,7 @@ function LeadDetailContent({ lead, relatedLeads, currentUser, onClose, onUpdate,
                 </button>;
               })}
               {!isHotOnlyLead(lead) && <button type="button" aria-label="CSM — Call Scheduling Manager" title="Call Scheduling Manager"
-                onClick={openCallSchedulingManager} disabled={summaryOnly || isUpdating || actionsLoading}>
+                onClick={openCallSchedulingManager} disabled={isUpdating || actionsLoading}>
                 <Phone size={18} />CSM
               </button>}
             </div>}
@@ -1460,22 +1461,29 @@ export default function LeadDetail(props: LeadDetailProps) {
   const redacted = props.lead.contactRedacted === true;
   const [full,setFull] = useState<Lead | null>(null);
   const [error,setError] = useState('');
+  const [keepSummary,setKeepSummary] = useState(false);
   const [attempt,setAttempt] = useState(0);
   const uid=props.currentUser?.id, id=props.lead.id;
   useEffect(() => {
     if (redacted) return;
     if (!summary || !uid || !db) return;
     let active=true;
-    setFull(null);setError('');
+    setFull(null);setError('');setKeepSummary(false);
     void getDoc(doc(db,'leads',id)).then(snapshot => {
       if(!active || auth?.currentUser?.uid!==uid)return;
       if(!snapshot.exists())throw Error('This door is no longer available.');
       setFull(mapLeadDoc(snapshot));
-    }).catch(()=>{if(active)setError('Full door details could not load. Reconnect and retry. Your saved knocks are safe.');});
+    }).catch((error)=>{
+      if(!active)return;
+      // An unclaimed summary is not readable. Leave that summary on screen.
+      // Do not store an error: a stored error used to skip this dialog entirely.
+      if(isPermissionDenied(error)){setKeepSummary(true);setError('');return;}
+      setError('Full door details could not load. Reconnect and retry. Your saved knocks are safe.');
+    });
     return()=>{active=false;};
   },[id,uid,summary,attempt,redacted]);
   if (redacted) return <LeadDetailContent {...props} homeowner={undefined} lead={props.lead} />;
-  if(summary && (!full || full.id!==id) && !error && isDeviceOnline())return <MobileDialog title="Door details" onClose={props.onClose}>
+  if(summary && !keepSummary && (!full || full.id!==id) && isDeviceOnline())return <MobileDialog title="Door details" onClose={props.onClose}>
     <p role="status">{error || 'Loading door details…'}</p><button className="rm-secondary" onClick={() => props.onClose()}>Close door details</button>
     {error && <button className="rm-primary" onClick={()=>setAttempt(v=>v+1)}>Retry</button>}
   </MobileDialog>;
