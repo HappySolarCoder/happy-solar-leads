@@ -525,7 +525,7 @@ test("T14 release 14.44 build 190 is the same number everywhere", () => {
   assert.match(gradle, /versionCode 190\b/);
   assert.match(read("tests/mobile/silent-sync-v1418.test.ts"), /X-Raydar-Build"\], "190"/);
   assert.match(read("tests/mobile/release-v1418.test.ts"), /build 190/);
-  assert.match(read("tests/mobile/hot-3pl-android-v1422.test.ts"), /release\.build, 189/);
+  assert.match(read("tests/mobile/hot-3pl-android-v1422.test.ts"), /release\.build, 190/);
 });
 
 test("T15 knockCount.ts is unchanged and this change does not touch the server", () => {

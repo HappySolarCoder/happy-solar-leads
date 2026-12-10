@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import LeadDetail from "@/app/components/LeadDetail";
+import LeadEditorModal from "@/app/components/LeadEditorModal";
 import { updateNativeConnectivity } from "@/app/utils/connectivity";
 import type { Lead, User } from "@/app/types";
 import { DEFAULT_DISPOSITIONS } from "@/app/types/disposition";
@@ -54,22 +55,38 @@ const homeData = {
 
 export default function DotDoorPreview() {
   const [pin, setPin] = useState<"solar" | "home">("solar");
+  const [sent, setSent] = useState(false);
   useEffect(() => {
     updateNativeConnectivity(false);
-    if (new URLSearchParams(window.location.search).get("pin") === "home") setPin("home");
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("pin") === "home") setPin("home");
+    if (params.get("sent") === "1") setSent(true);
   }, []);
   const lead = pin === "home" ? homeData : solar;
   return (
-    <LeadDetail
-      key={lead.id}
-      lead={lead}
-      currentUser={rep}
-      fieldMemory
-      dispositionOptions={DEFAULT_DISPOSITIONS}
-      dispositionsLoading={false}
-      onClose={() => {}}
-      onUpdate={() => {}}
-      saveLeadPatch={async () => {}}
-    />
+    <>
+      <LeadDetail
+        key={lead.id}
+        lead={lead}
+        currentUser={rep}
+        fieldMemory
+        dispositionOptions={DEFAULT_DISPOSITIONS}
+        dispositionsLoading={false}
+        onClose={() => {}}
+        onUpdate={() => {}}
+        saveLeadPatch={async () => {}}
+      />
+      {sent ? (
+        <LeadEditorModal
+          lead={lead}
+          signedInRep={rep}
+          mobileMode
+          initialInfoSent
+          onClose={() => {}}
+          onSave={() => {}}
+          saveLeadPatch={async () => {}}
+        />
+      ) : null}
+    </>
   );
 }

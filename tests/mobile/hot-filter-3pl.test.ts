@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -143,6 +143,10 @@ test("hot-lead role lists live only in the variant constant", () => {
   const files: string[] = [];
   const walk = (target: string) => {
     if (!existsSync(target)) return;
+    if (!statSync(target).isDirectory()) {
+      if (/\.(ts|tsx|mjs|js)$/.test(target)) files.push(target);
+      return;
+    }
     for (const name of readdirSync(target, { withFileTypes: true })) {
       const full = path.join(target, name.name);
       if (name.isDirectory()) walk(full);
@@ -153,9 +157,8 @@ test("hot-lead role lists live only in the variant constant", () => {
   assert.ok(files.some((file) => file.endsWith(`${path.sep}access.ts`)));
   for (const file of files) {
     let text = readFileSync(file, "utf8");
-    if (file.endsWith(`${path.sep}access.ts`)) {
-      text = text.replace(/export const HOT_LEAD_ROLE_SETS = \{[\s\S]*?\} as const;/, "");
-    }
+    // The named variant constant is allowed in the client and in main's server contract.
+    text = text.replace(/export const HOT_LEAD_ROLE_SETS = \{[\s\S]*?\} as const;/, "");
     assert.equal(roleList.test(text), false, file);
   }
 });

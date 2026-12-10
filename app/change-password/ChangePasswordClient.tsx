@@ -9,10 +9,11 @@ import { auth, db } from '@/app/utils/firebase';
 import { signOut } from '@/app/utils/auth';
 import { validatePasswordChange } from '@/app/utils/passwordChange';
 
-export default function ChangePasswordClient({ allowForcedPreview }: { allowForcedPreview: boolean }) {
+export default function ChangePasswordClient({ production = false }: { production?: boolean }) {
   const router = useRouter();
-  const [phase, setPhase] = useState<'loading' | 'ready'>(allowForcedPreview ? 'ready' : 'loading');
-  const [forced, setForced] = useState(allowForcedPreview);
+  const [allowForcedPreview, setAllowForcedPreview] = useState(false);
+  const [phase, setPhase] = useState<'loading' | 'ready'>('loading');
+  const [forced, setForced] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -23,6 +24,9 @@ export default function ChangePasswordClient({ allowForcedPreview }: { allowForc
   const [passwordAlreadyUpdated, setPasswordAlreadyUpdated] = useState(false);
 
   useEffect(() => {
+    const preview = new URLSearchParams(window.location.search).get('preview');
+    const allowForcedPreview = !production && preview === 'forced';
+    setAllowForcedPreview(allowForcedPreview);
     if (!auth || !db) {
       if (allowForcedPreview) {
         setForced(true);
@@ -58,7 +62,7 @@ export default function ChangePasswordClient({ allowForcedPreview }: { allowForc
     });
 
     return unsubscribe;
-  }, [allowForcedPreview, router]);
+  }, [production, router]);
 
   const handleSignOut = async () => {
     await signOut();

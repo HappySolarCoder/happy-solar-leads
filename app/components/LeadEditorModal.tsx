@@ -51,6 +51,8 @@ interface LeadEditorModalProps {
   pendingFieldWork?: boolean;
   /** Test seam: the function that posts to the scheduling route. Production always uses sendSchedulingNotification. */
   sendScheduling?: typeof sendSchedulingNotification;
+  /** Preview only. Opens the form on the sent success state. */
+  initialInfoSent?: boolean;
   fieldContext?: string;
   onInfoSent?: () => Promise<void>;
   lead: Lead;
@@ -59,7 +61,7 @@ interface LeadEditorModalProps {
   onSave: () => void;
 }
 
-export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, signedInRep, fieldContext, onInfoSent, mobileMode = false, pendingFieldWork = false, saveLeadPatch, pendingDrafts, sendScheduling = sendSchedulingNotification }: LeadEditorModalProps) {
+export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, signedInRep, fieldContext, onInfoSent, mobileMode = false, pendingFieldWork = false, saveLeadPatch, pendingDrafts, sendScheduling = sendSchedulingNotification, initialInfoSent = false }: LeadEditorModalProps) {
   const [formData, setFormData] = useState({
     name: lead.name,
     address: lead.address,
@@ -73,7 +75,7 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
   });
   const [isSaving, setIsSaving] = useState(false);
   const [isSending, setIsSending] = useState(false);
-  const [infoSent, setInfoSent] = useState(false);
+  const [infoSent, setInfoSent] = useState(initialInfoSent);
   const [showCallPrompt, setShowCallPrompt] = useState(false);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [sendNotice, setSendNotice] = useState<string | null>(null);

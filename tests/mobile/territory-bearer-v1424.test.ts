@@ -38,7 +38,9 @@ import type { Lead } from "../../app/types";
 import release from "../../app/mobile/_lib/release.json";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const BASE = "f2d86df30463239505015289e0d1220c74bb9c57";
+// 14.44 merges origin/main. Guard the mobile commits after that merge, not the
+// server files main already shipped.
+const BASE = "75ca4f692972be3ccb21d655f425c2aea1e696c6";
 const UID = "rep-1";
 const TOKEN = "TEST_TOKEN";
 const PIN = { lat: 33.51, lng: -112.07 };

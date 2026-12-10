@@ -30,7 +30,9 @@ import { mapLeadDoc } from "../../app/utils/firestore";
 import { countKnocks, type KnockEvent } from "../../app/utils/knockCount";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const BASE = "17dfd28c2d1a41ce25eeddfc4d25db118019594c";
+// 14.44 merges origin/main, so this guard covers the mobile commits after that
+// merge. The older base would flag every server file main already shipped.
+const BASE = "75ca4f692972be3ccb21d655f425c2aea1e696c6";
 const UID = "closer-1";
 const KNOCK_COUNT_SHA = "a00be3335708b5b54605b08f11bd37fb9fa5ada20e3c0cb428d57b58bf1dd226";
 const SQUARE = [

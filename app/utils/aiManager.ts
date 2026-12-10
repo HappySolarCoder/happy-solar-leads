@@ -129,7 +129,9 @@ export function calculateDailyMetrics(
   const knockEvents = (knockIndex(leads, dispositions).byUser.get(setterId) ?? []).filter(
     (event) => event.at >= day.startMs && event.at < day.endMs,
   );
-  const doorsKnocked = knockEvents.length;
+  // A caller that passes dispositions counts visit events. The mobile screen
+  // does not, and still counts the rep's GPS knocks for that Phoenix day.
+  const doorsKnocked = dispositions.length > 0 ? knockEvents.length : todayLeads.length;
   const appointments = todayLeads.filter(l => 
     l.disposition?.toLowerCase().includes('appointment') ||
     l.disposition?.toLowerCase().includes('callback')
