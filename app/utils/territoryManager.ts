@@ -103,10 +103,21 @@ function intersects(
     onSegment(c, d, b)
   );
 }
+/** Most corners a stored legacy ring may have. The web freehand tool saved every mouse sample (live maximum 2,197). */
+export const MAX_LEGACY_RING_CORNERS = 5000;
+/** The most corners a boundary drawn today may have. */
+export const MAX_NEW_BOUNDARY_CORNERS = 80;
+const sameCorner = (a: any, b: any) => a?.lat === b?.lat && a?.lng === b?.lng;
+
+/** Checks a boundary for saving or reading. A ring that repeats its first point at the end is the shape the web
+ * freehand tool stored, so it may have many corners and repeated samples; every other boundary is held to 3-80
+ * corners with no repeats. Boundaries drawn today must also pass `validateNewTerritoryPolygon`. */
 export function validateTerritoryPolygon(value: unknown): TerritoryPoint[] {
-  if (!Array.isArray(value) || value.length < 3 || value.length > 80)
+  const legacyRing = Array.isArray(value) && value.length > 3 && sameCorner(value[0], value[value.length - 1]);
+  if (!Array.isArray(value) || value.length < 3 || value.length > (legacyRing ? MAX_LEGACY_RING_CORNERS : MAX_NEW_BOUNDARY_CORNERS))
     throw new Error("Tap between 3 and 80 corners.");
-  const points = value.map((p) => ({ lat: p?.lat, lng: p?.lng }));
+  let points = value.map((p) => ({ lat: p?.lat, lng: p?.lng }));
+  if (legacyRing) points = points.filter((p, i) => i === 0 || !sameCorner(p, points[i - 1]));
   if (
     points.some(
       (p) =>
@@ -118,6 +129,7 @@ export function validateTerritoryPolygon(value: unknown): TerritoryPoint[] {
   )
     throw new Error("The boundary has invalid coordinates.");
   if (
+    points.length > 1 &&
     points[0].lat === points.at(-1)!.lat &&
     points[0].lng === points.at(-1)!.lng
   )
@@ -216,4 +228,12 @@ export function assignableTerritoryLead(
     return false;
   if (!["unclaimed", "assigned"].includes(String(lead.status))) return false;
   return !lead.assignedTo || lead.assignedTo === (previousOwner || target);
+}
+
+/** For a boundary being drawn now: the same checks, held to 80 corners even when it arrives as a closed ring. */
+export function validateNewTerritoryPolygon(value: unknown): TerritoryPoint[] {
+  const points = validateTerritoryPolygon(value);
+  if (points.length > MAX_NEW_BOUNDARY_CORNERS)
+    throw new Error("Tap between 3 and 80 corners.");
+  return points;
 }

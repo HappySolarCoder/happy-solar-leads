@@ -9,6 +9,7 @@ import "./globals.css";
 import "./native-brand.css";
 import InstallPrompt from './components/InstallPrompt';
 import ServiceWorkerRegister from './components/ServiceWorkerRegister';
+import MustChangePasswordGate from './components/MustChangePasswordGate';
 
 
 export const metadata: Metadata = {
@@ -51,6 +52,7 @@ export default function RootLayout({
           <EmpowerBumpSync />
           <ServiceWorkerRegister />
           <InstallPrompt />
+          <MustChangePasswordGate />
           {children}
         </div>
       </body>

@@ -14,11 +14,11 @@ import {
   getUsersAsync, saveUserAsync 
 } from '@/app/utils/storage';
 import { getCurrentAuthUser } from '@/app/utils/auth';
-import { auth, createSecondaryAuth } from '@/app/utils/firebase';
-import { createUserWithEmailAndPassword } from 'firebase/auth';
+import { auth } from '@/app/utils/firebase';
 import { getTeams, addTeam, updateTeam, deleteTeam, Team } from '@/app/utils/teams';
 import { getTerritoriesAsync, deleteTerritoryAsync } from '@/app/utils/territories';
 import { isProximityEnforcementEnabled } from '@/app/utils/proximityEnforcement';
+import { adminDeletionRequestedLabel } from '@/app/utils/accountDeletion';
 
 export default function UsersManagementPage() {
   const router = useRouter();
@@ -357,8 +357,6 @@ export default function UsersManagementPage() {
     setUsers(allUsers);
   };
 
-  const randomColor = () => `#${Math.floor(Math.random() * 16777215).toString(16).padStart(6, '0')}`;
-
   const handleCreateUser = async () => {
     setCreateError('');
     setIsCreating(true);
@@ -369,36 +367,36 @@ export default function UsersManagementPage() {
         return;
       }
 
-      const secondary = await createSecondaryAuth();
-      if (!secondary) {
-        throw new Error('Firebase not initialized');
+      const token = await auth?.currentUser?.getIdToken();
+      if (!token) {
+        throw new Error('Sign in again.');
       }
 
-      const cred = await createUserWithEmailAndPassword(secondary.auth, createForm.email, createForm.password);
-      await secondary.dispose?.();
+      const response = await fetch('/api/admin/create-user', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          name: createForm.name,
+          email: createForm.email,
+          password: createForm.password,
+          role: createForm.role,
+        }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const message = typeof payload?.error === 'string' ? payload.error : 'Failed to create user';
+        throw new Error(message);
+      }
 
-      const now = new Date();
-      const newUser: User = {
-        id: cred.user.uid,
-        name: createForm.name,
-        email: createForm.email,
-        role: createForm.role,
-        requestedRole: createForm.role,
-        approved: true,
-        approvalStatus: 'approved',
-        createdAt: now,
-        status: 'active',
-        isActive: true,
-        color: randomColor(),
-      };
-
-      await saveUserAsync(newUser);
       const allUsers = await getUsersAsync();
       setUsers(allUsers);
       setShowCreateModal(false);
       setCreateForm({ name: '', email: '', password: '', role: 'setter' });
     } catch (error: any) {
-      console.error('Create user failed:', error);
+      console.error('Create user failed');
       setCreateError(error?.message || 'Failed to create user');
     } finally {
       setIsCreating(false);
@@ -610,15 +608,22 @@ export default function UsersManagementPage() {
                           </select>
                         </td>
                         <td className="px-6 py-4">
-                          <label className="flex items-center gap-2 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={editForm.isActive ?? user.isActive}
-                              onChange={(e) => setEditForm({ ...editForm, isActive: e.target.checked })}
-                              className="w-4 h-4 text-[#FF5F5A] border-[#E2E8F0] rounded focus:ring-[#FF5F5A]"
-                            />
-                            <span className="text-sm text-[#2D3748]">Active</span>
-                          </label>
+                          <div className="flex flex-col items-start gap-2">
+                            {adminDeletionRequestedLabel(user.status) && (
+                              <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-red-100 text-red-800">
+                                {adminDeletionRequestedLabel(user.status)}
+                              </span>
+                            )}
+                            <label className="flex items-center gap-2 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={editForm.isActive ?? user.isActive}
+                                onChange={(e) => setEditForm({ ...editForm, isActive: e.target.checked })}
+                                className="w-4 h-4 text-[#FF5F5A] border-[#E2E8F0] rounded focus:ring-[#FF5F5A]"
+                              />
+                              <span className="text-sm text-[#2D3748]">Active</span>
+                            </label>
+                          </div>
                         </td>
                         <td className="px-6 py-4">
                           <label className="flex items-center gap-2 cursor-pointer">
@@ -700,16 +705,28 @@ export default function UsersManagementPage() {
                           )}
                         </td>
                         <td className="px-6 py-4">
-                          <button
-                            onClick={() => handleToggleActive(user.id)}
-                            className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-medium transition-colors ${
-                              user.isActive
-                                ? 'bg-green-100 text-green-800 hover:bg-green-200'
-                                : 'bg-gray-100 text-gray-800 hover:bg-gray-200'
-                            }`}
-                          >
-                            {user.isActive ? 'Active' : 'Inactive'}
-                          </button>
+                          <div className="flex flex-col items-start gap-2">
+                            {adminDeletionRequestedLabel(user.status) && (
+                              <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-red-100 text-red-800">
+                                {adminDeletionRequestedLabel(user.status)}
+                              </span>
+                            )}
+                            <button
+                              onClick={() => handleToggleActive(user.id)}
+                              title={
+                                adminDeletionRequestedLabel(user.status)
+                                  ? 'Re-enable is a manual admin action'
+                                  : undefined
+                              }
+                              className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-medium transition-colors ${
+                                user.isActive
+                                  ? 'bg-green-100 text-green-800 hover:bg-green-200'
+                                  : 'bg-gray-100 text-gray-800 hover:bg-gray-200'
+                              }`}
+                            >
+                              {user.isActive ? 'Active' : 'Inactive'}
+                            </button>
+                          </div>
                         </td>
                         <td className="px-6 py-4">
                           <button

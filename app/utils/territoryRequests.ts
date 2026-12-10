@@ -1,6 +1,6 @@
 // Shared by the rules tests, the admin API and the apps. Pure: no Firebase imports.
 import type { TerritoryPoint } from '@/app/types/territory';
-import { validateTerritoryPolygon } from './territoryManager';
+import { validateNewTerritoryPolygon } from './territoryManager';
 
 export const TERRITORY_REQUESTS = 'territoryRequests';
 export const MAX_REQUEST_NAME = 60;
@@ -11,7 +11,12 @@ export const MAX_REQUEST_SPAN_DEG = 0.35;
 export const REQUEST_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** Admin list and badge reads never return more than this many requests. */
 export const MAX_REQUEST_LIST = 50;
+/** A requester listing their own requests (GET ?mine=1). */
+export const MAX_MINE_REQUESTS = 20;
 export const MAX_PENDING_COUNT = 100;
+/** Open requests (pending, or being approved) one user may have at a time. Enforced by POST /api/territory-requests. */
+export const MAX_PENDING_PER_USER = 3;
+export const PENDING_CAP_MESSAGE = 'You have 3 pending territory requests. Wait for an admin to review them before sending another.';
 
 /** `approving` exists only while an admin approval is running on the server. */
 export type TerritoryRequestStatus = 'pending' | 'approving' | 'approved' | 'denied';
@@ -24,7 +29,7 @@ export function requesterStatus(status: unknown): RequesterStatus {
 
 /** The territory rules plus a size cap. Throws a message the rep can read. */
 export function validateRequestPolygon(value: unknown): TerritoryPoint[] {
-  const polygon = validateTerritoryPolygon(value);
+  const polygon = validateNewTerritoryPolygon(value);
   const lats = polygon.map((p) => p.lat);
   const lngs = polygon.map((p) => p.lng);
   const latSpan = Math.max(...lats) - Math.min(...lats);

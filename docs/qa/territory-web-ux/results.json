@@ -1,0 +1,69 @@
+{
+  "before": {
+    "assign": {
+      "taps": 5,
+      "keys": 0,
+      "sequence": "Assignments, Assign Territory, Assign To select (open + choose = 2), Draw, then outline gesture"
+    },
+    "deleteConfirmText": "Delete territory for Ben Carter?\n\nThis will unassign all 0 leads but preserve their history.",
+    "delete": {
+      "taps": 3,
+      "keys": 0,
+      "sequence": "tap area, Delete, native confirm OK (1 tap, counted by hand). No Undo."
+    },
+    "transfer": "not available on web before this PR (no UI)",
+    "undo": "not available",
+    "errors": []
+  },
+  "after": {
+    "saveDisabledBeforePick": true,
+    "repPreselected": 0,
+    "saveEnabledAfterPick": true,
+    "assign": {
+      "taps": 4,
+      "keys": 0,
+      "sequence": "Assignments, Draw, [outline gesture], rep row, Save"
+    },
+    "undoCreateWorks": true,
+    "recentsShown": [
+      "Ben Carter"
+    ],
+    "assignWithRecent": {
+      "taps": 3,
+      "keys": 0,
+      "sequence": "Draw (already on Assignments), [gesture], recent chip, Save"
+    },
+    "toastAutoDismissed": true,
+    "transferExcludesOwner": true,
+    "transfer": {
+      "taps": 3,
+      "keys": 0,
+      "sequence": "tap area, Transfer, rep row (commits)"
+    },
+    "undoTransfer": {
+      "taps": 1,
+      "keys": 0,
+      "ownerAfterUndo": "rep1"
+    },
+    "deleteUndo": {
+      "taps": 3,
+      "keys": 0,
+      "sequence": "tap area, Delete, Undo",
+      "restored": true
+    },
+    "errors": [],
+    "cancelHiddenAt1s": true,
+    "cancelAppearedAfterMs": 7845,
+    "cancelMessage": "Cancelled. If it already went through you will see it on the map; Try again is safe.\n\nTry again",
+    "retrySameRequestId": {
+      "requestIds": [
+        "8b7f7e68-3f93-469e-8169-9de608a2060c",
+        "8b7f7e68-3f93-469e-8169-9de608a2060c"
+      ],
+      "same": true,
+      "territoriesCreated": 1
+    },
+    "boundaryNotice": "We smoothed your outline to fit (1020 points down to 80). The saved edge is up to 55 m (180 ft) from what you drew, so pins near the edge may have landed on the other side. Undo and redraw with fewer, straighter sides if that matters."
+  },
+  "notes": []
+}
