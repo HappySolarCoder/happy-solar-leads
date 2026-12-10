@@ -51,7 +51,8 @@ export function summarizeActivity(
       continue;
     const status = String(lead.status || lead.disposition || "").toLowerCase();
     // Appointments and sales still follow the latest status. That is unchanged.
-    if (["interested", "appointment", "sale"].includes(status))
+    // Not Solar / Used NYSERDA is a conversation (BLD-21, Charles).
+    if (["interested", "appointment", "sale", "not-solar-used-nyserda"].includes(status))
       result.conversations++;
     if (["appointment", "sale"].includes(status)) result.appointments++;
     if (status === "sale") result.sales++;

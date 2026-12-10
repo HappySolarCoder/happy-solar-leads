@@ -146,6 +146,7 @@ export default function DashboardPage() {
     "sale",
     "renter",
     "dq-credit",
+    "not-solar-used-nyserda",
   ]);
   const todayConversations = todayLeads.filter((l) =>
     conversationOutcomes.has(l.status || ""),
