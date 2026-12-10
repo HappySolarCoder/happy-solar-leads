@@ -2353,3 +2353,34 @@ describe('field dispo: closers knock outside their territories', { concurrency: 
     assert.equal(db.docs.get('hotLeads/ghl_opp1')?.status, 'go-back');
   });
 });
+
+describe('field dispo: Not Solar / Used NYSERDA', { concurrency: 1 }, () => {
+  it('accepts the new status and writes it with its label as a counted knock', async () => {
+    const { run, db } = harness();
+    const result = await run(knockBody({ status: 'not-solar-used-nyserda', disposition: 'Not Solar / Used NYSERDA' }));
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    const lead = db.docs.get('leads/lead-1');
+    assert.equal(lead?.status, 'not-solar-used-nyserda');
+    assert.equal(lead?.disposition, 'Not Solar / Used NYSERDA');
+    const history = lead?.dispositionHistory as Array<{ disposition: string }>;
+    assert.equal(history[0].disposition, 'Not Solar / Used NYSERDA');
+  });
+
+  it('writes a counted knock event with the new dispositionId when the pin belongs to someone else', async () => {
+    const test = harness({
+      lead: { lat: LEAD_LAT, lng: LEAD_LNG, claimedBy: 'uid-jordan', status: 'not-home' },
+      territories: [{ id: 't-other', data: { userId: 'uid-sawyer', userName: 'uid-sawyer', polygon: square(LEAD_LAT, LEAD_LNG), createdAt: '2026-08-03T00:00:00.000Z', assignedAt: '2026-11-02T00:00:00.000Z' } }],
+      ownershipFlag: { mode: 'territory' },
+    });
+    const result = await test.run(knockBody({ status: 'not-solar-used-nyserda', disposition: 'Not Solar / Used NYSERDA' }));
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.equal(result.body.result, 'counted_only');
+    const event = test.db.docs.get('fieldKnockEvents/uid-setter_draft-1');
+    assert.equal(event?.dispositionId, 'not-solar-used-nyserda');
+    assert.equal(event?.disposition, 'Not Solar / Used NYSERDA');
+    assert.equal(test.db.docs.get('leads/lead-1')?.status, 'not-home');
+    const ledger = ledgerFromFieldEvents([event as never]);
+    assert.equal(ledger.length, 1);
+    assert.equal(ledger[0].dispositionId, 'not-solar-used-nyserda');
+  });
+});

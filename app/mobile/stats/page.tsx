@@ -7,6 +7,7 @@ import { getLeadsAsync, getUsersAsync } from '@/app/utils/storage';
 import { getCurrentAuthUser } from '@/app/utils/auth';
 import { Lead, User } from '@/app/types';
 import { isKnockStatus } from '@/app/types/disposition';
+import { mobileStatusBuckets } from '@/app/utils/statusBuckets';
 import { startOfToday, startOfWeek, startOfMonth, subDays, isAfter, format, isSameDay } from 'date-fns';
 
 interface DayMetrics {
@@ -61,20 +62,10 @@ export default function MobileStatsPage() {
         knocks++;
       }
 
-      switch (lead.status) {
-        case 'interested':
-          conversations++;
-          break;
-        case 'appointment':
-          appointments++;
-          conversations++;
-          break;
-        case 'sale':
-          sales++;
-          appointments++;
-          conversations++;
-          break;
-      }
+      const buckets = mobileStatusBuckets(lead.status);
+      conversations += buckets.conversations;
+      appointments += buckets.appointments;
+      sales += buckets.sales;
     });
 
     return { knocks, conversations, appointments, sales };
@@ -100,9 +91,10 @@ export default function MobileStatsPage() {
       if (isKnockStatus(lead.status)) {
         knocks++;
       }
-      if (['interested', 'appointment', 'sale'].includes(lead.status!)) conversations++;
-      if (['appointment', 'sale'].includes(lead.status!)) appointments++;
-      if (lead.status === 'sale') sales++;
+      const buckets = mobileStatusBuckets(lead.status);
+      conversations += buckets.conversations;
+      appointments += buckets.appointments;
+      sales += buckets.sales;
     });
 
     last7Days.push({ date, knocks, conversations, appointments, sales });

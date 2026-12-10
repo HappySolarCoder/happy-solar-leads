@@ -16,6 +16,7 @@ import {
   setterStatsWindow,
 } from '@/app/utils/webKnockCounts';
 import { auth } from '@/app/utils/firebase';
+import { setterStatusBuckets } from '@/app/utils/statusBuckets';
 
 interface SetterMetrics {
   userId: string;
@@ -168,27 +169,12 @@ export default function DataDashboard() {
       const metrics = setterMap.get(userId)!;
 
       // Count specific dispositions
-      switch (lead.status) {
-        case 'not-home':
-          metrics.notHome++;
-          break;
-        case 'not-interested':
-          metrics.notInterested++;
-          metrics.conversations++; // Had a conversation, just said no
-          break;
-        case 'interested':
-          metrics.conversations++;
-          break;
-        case 'appointment':
-          metrics.appointments++;
-          metrics.conversations++;
-          break;
-        case 'sale':
-          metrics.sales++;
-          metrics.appointments++;
-          metrics.conversations++;
-          break;
-      }
+      const buckets = setterStatusBuckets(lead.status);
+      metrics.notHome += buckets.notHome;
+      metrics.notInterested += buckets.notInterested;
+      metrics.conversations += buckets.conversations;
+      metrics.appointments += buckets.appointments;
+      metrics.sales += buckets.sales;
 
       // Track go-backs: leads that were scheduled for go-back by this setter
       if (lead.goBackScheduledBy === userId) {

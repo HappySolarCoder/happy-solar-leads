@@ -417,3 +417,28 @@ describe('legacy field-work empty-notes guard', () => {
     assert.equal(result.lead.notes, 'keep and more');
   });
 });
+
+describe('field-work: Not Solar / Used NYSERDA', () => {
+  it('accepts the new status from the code defaults with no dispositions doc', async () => {
+    const db = new FakeDb();
+    seed(db);
+    assert.equal(db.docs.has('dispositions/not-solar-used-nyserda'), false);
+    const body = { ...knock({ lat: LEAD_LAT, lng: LEAD_LNG, accuracy: 8, timestamp: NOW.toISOString() }), status: 'not-solar-used-nyserda' };
+    const result = await post(db, body);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.equal(result.lead.status, 'not-solar-used-nyserda');
+    assert.equal(result.lead.disposition, 'Not Solar / Used NYSERDA');
+    const history = result.lead.dispositionHistory as Array<{ disposition: string; field: { countsAsKnock: boolean } }>;
+    assert.equal(history[0].disposition, 'Not Solar / Used NYSERDA');
+    assert.equal(history[0].field.countsAsKnock, true);
+    assert.equal(db.docs.has('dispositions/not-solar-used-nyserda'), false);
+  });
+
+  it('still rejects an id that is neither a doc nor a default', async () => {
+    const db = new FakeDb();
+    seed(db);
+    const body = { ...knock({ lat: LEAD_LAT, lng: LEAD_LNG, accuracy: 8, timestamp: NOW.toISOString() }), status: 'not-solar-used-nyserdaa' };
+    const result = await post(db, body);
+    assert.equal(result.status, 409);
+  });
+});
