@@ -137,6 +137,15 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
   const parkedNotesMessage = parkedNotesNotice(pendingDrafts, lead.id);
   const clockNotice = phoneClockNotice(pendingDrafts, lead.id);
 
+  // A map summary can be missing the full notes. Contact fields on that row are
+  // complete; notes are not, so a save must not replace the stored notes.
+  const mapSummary = Boolean((lead as Lead & { mobileSummary?: boolean }).mobileSummary);
+  const summaryNotesHeld = (form: { notes: string }) => mapSummary && (form.notes || '') !== (lead.notes || '');
+  const withoutSummaryNotes = <T extends { notes: string }>(form: T): T => (
+    summaryNotesHeld(form) ? { ...form, notes: lead.notes || '' } : form
+  );
+  const SUMMARY_NOTES_NOTE = 'These notes are only the short map copy, so they were not saved. The rest of this form still saves and sends.';
+
   const mayWriteContact = (form: typeof formData, actor: User | null) => {
     if (!actor) return false;
     return sendInfoMayWriteContact(DIRECT_MOBILE_WRITES, lead, actor.id, actor.role, {
@@ -149,7 +158,8 @@ export default function LeadEditorModal({ lead, onClose, onSave, beforeSend, sig
     notesBlocked: boolean,
     actor: User | null = signedInRep || currentUser,
   ): Promise<{ contactSkipped: boolean }> => {
-    const form = notesBlocked ? { ...formData, notes: lead.notes || '' } : formData;
+    const form = withoutSummaryNotes(notesBlocked ? { ...formData, notes: lead.notes || '' } : formData);
+    if (summaryNotesHeld(formData)) setNotesNotice(SUMMARY_NOTES_NOTE);
     const mayWrite = mayWriteContact(form, actor);
     if (saveLeadPatch) {
       if (DIRECT_MOBILE_WRITES) {

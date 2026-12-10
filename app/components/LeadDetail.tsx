@@ -1124,7 +1124,7 @@ function LeadDetailContent({ lead, relatedLeads, currentUser, onClose, onUpdate,
                 </button>;
               })}
               {!isHotOnlyLead(lead) && <button type="button" aria-label="CSM — Call Scheduling Manager" title="Call Scheduling Manager"
-                onClick={openCallSchedulingManager} disabled={summaryOnly || isUpdating || actionsLoading}>
+                onClick={openCallSchedulingManager} disabled={isUpdating || actionsLoading}>
                 <Phone size={18} />CSM
               </button>}
             </div>}
