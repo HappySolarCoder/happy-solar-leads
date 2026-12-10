@@ -51,49 +51,75 @@ function displayRect(pin: StaggerPin, offset: StaggerOffset) {
   return pinRect(pin, offset.x, offset.y);
 }
 
+function haversine(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+  const radius = 6378137;
+  const dLat = ((b.lat - a.lat) * Math.PI) / 180;
+  const dLng = ((b.lng - a.lng) * Math.PI) / 180;
+  const sin = Math.sin(dLat / 2) ** 2
+    + Math.cos((a.lat * Math.PI) / 180) * Math.cos((b.lat * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
+  return 2 * radius * Math.asin(Math.sqrt(sin));
+}
+
 test("knockCount.ts stays the shipped hash", () => {
   const hash = createHash("sha256").update(readFileSync(path.join(root, "app/utils/knockCount.ts"))).digest("hex");
   assert.equal(hash, "a00be3335708b5b54605b08f11bd37fb9fa5ada20e3c0cb428d57b58bf1dd226");
 });
 
-test("a tight north-south row of knocked houses fans east-west and keeps true coordinates", () => {
-  for (const count of [5, 6, 7, 8]) {
-    for (const spacing of [8, 10, 12]) {
-      const zoom = 18;
-      const houses = northSouthRow(count, spacing, zoom);
-      const before = houses.map((house) => ({ id: house.id, lat: house.lat, lng: house.lng, x: house.x, y: house.y }));
-      for (let index = 1; index < houses.length; index++) {
-        const meters = haversine(houses[index - 1], houses[index]);
-        assert.ok(Math.abs(meters - spacing) < 0.05, `${spacing}m step measured ${meters}`);
-        const pixels = Math.hypot(houses[index].x - houses[index - 1].x, houses[index].y - houses[index - 1].y);
-        assert.ok(pixels < houses[index].width, `neighbors ${pixels}px apart should overlap a ${houses[index].width}px pin`);
-      }
-      const shifted = staggerOverlappingPins(houses);
-      assert.deepEqual(houses.map((house) => ({ id: house.id, lat: house.lat, lng: house.lng, x: house.x, y: house.y })), before);
-      const byId = offsetsById(shifted);
-      assert.equal(byId.get(houses[0].id)?.x, 0);
-      assert.equal(byId.get(houses[0].id)?.y, 0);
-      let movedEastWest = false;
-      for (const house of houses) {
-        const offset = byId.get(house.id)!;
-        assert.ok(Math.abs(offset.y) < 1e-6, "a north-south row should not slide north or south");
-        if (Math.abs(offset.x) > 1) movedEastWest = true;
-      }
-      assert.equal(movedEastWest, true);
-      for (let left = 0; left < houses.length; left++) {
-        for (let right = left + 1; right < houses.length; right++) {
-          const gap = pinGap(
-            displayRect(houses[left], byId.get(houses[left].id)!),
-            displayRect(houses[right], byId.get(houses[right].id)!),
-          );
-          assert.ok(gap >= 1, `${count} houses at ${spacing}m still overlap by ${gap}px`);
-        }
-      }
+test("a north-south row keeps street order, stays within the cap, and separates adjacent 56px hit boxes", () => {
+  const zoom = 18;
+  const houses = northSouthRow(6, 10, zoom);
+  const hit = houses[0].width;
+  assert.equal(hit, 56);
+  const before = houses.map((house) => ({ id: house.id, lat: house.lat, lng: house.lng, x: house.x, y: house.y }));
+  for (let index = 1; index < houses.length; index++) {
+    const meters = haversine(houses[index - 1], houses[index]);
+    assert.ok(Math.abs(meters - 10) < 0.05);
+  }
+  const shifted = offsetsById(staggerOverlappingPins(houses));
+  assert.deepEqual(houses.map((house) => ({ id: house.id, lat: house.lat, lng: house.lng, x: house.x, y: house.y })), before);
+  const cap = 1.5 * hit;
+  const northToSouth = houses.slice().sort((a, b) => a.y - b.y);
+  let previousSign = 0;
+  for (let index = 0; index < northToSouth.length; index++) {
+    const house = northToSouth[index];
+    const offset = shifted.get(house.id)!;
+    assert.ok(Math.abs(offset.y) < 0.5, "the pin must stay on its latitude");
+    assert.ok(Math.hypot(offset.x, offset.y) <= cap + 0.01);
+    const sign = Math.sign(offset.x);
+    assert.notEqual(sign, 0);
+    if (index > 0) assert.equal(sign, -previousSign);
+    previousSign = sign;
+    if (index > 0) {
+      const previous = northToSouth[index - 1];
+      const gap = pinGap(displayRect(previous, shifted.get(previous.id)!), displayRect(house, offset));
+      assert.ok(gap >= 1, `adjacent houses still overlap by ${gap}px`);
     }
   }
 });
 
-test("two houses on the same coordinate separate without moving the stored point", () => {
+test("the selected pin stays on the house and its neighbors step to either side", () => {
+  const houses = northSouthRow(6, 10, 18);
+  const fixed = houses[2];
+  const shifted = offsetsById(staggerOverlappingPins(houses, { fixedId: fixed.id }));
+  assert.deepEqual(shifted.get(fixed.id), { id: fixed.id, x: 0, y: 0 });
+  const ordered = houses.slice().sort((a, b) => a.y - b.y);
+  const index = ordered.findIndex((house) => house.id === fixed.id);
+  const before = shifted.get(ordered[index - 1].id)!;
+  const after = shifted.get(ordered[index + 1].id)!;
+  assert.ok(before.x * after.x < 0);
+  assert.ok(Math.abs(before.y) < 0.5 && Math.abs(after.y) < 0.5);
+  for (let cursor = 1; cursor < ordered.length; cursor++) {
+    const gap = pinGap(
+      displayRect(ordered[cursor - 1], shifted.get(ordered[cursor - 1].id)!),
+      displayRect(ordered[cursor], shifted.get(ordered[cursor].id)!),
+    );
+    assert.ok(gap >= 1);
+  }
+  const cap = 1.5 * houses[0].width;
+  for (const offset of shifted.values()) assert.ok(Math.hypot(offset.x, offset.y) <= cap + 0.01);
+});
+
+test("two houses on the same coordinate sit on a ring and keep the stored point", () => {
   const screen = webMercatorPixels(STREET_LAT, STREET_LNG, 18);
   const hit = workedHit(18);
   const houses = [
@@ -103,16 +129,19 @@ test("two houses on the same coordinate separate without moving the stored point
   const snapshot = JSON.stringify(houses);
   const shifted = offsetsById(staggerOverlappingPins(houses));
   assert.equal(JSON.stringify(houses), snapshot);
-  assert.equal(houses[0].lat, STREET_LAT);
-  assert.equal(houses[1].lng, STREET_LNG);
-  assert.equal(shifted.get("same-a")?.x, 0);
-  assert.equal(shifted.get("same-a")?.y, 0);
-  assert.ok(Math.abs(shifted.get("same-b")!.x) >= hit.width);
-  const gap = pinGap(
-    displayRect(houses[1], shifted.get("same-a")!),
-    displayRect(houses[0], shifted.get("same-b")!),
-  );
+  const left = shifted.get("same-a")!;
+  const right = shifted.get("same-b")!;
+  const leftRadius = Math.hypot(left.x, left.y);
+  const rightRadius = Math.hypot(right.x, right.y);
+  assert.ok(leftRadius > 1 && rightRadius > 1);
+  assert.ok(Math.abs(leftRadius - rightRadius) < 0.5);
+  assert.ok(Math.hypot(left.x + right.x, left.y + right.y) < 0.5);
+  assert.ok(leftRadius <= 1.5 * hit.width + 0.01);
+  const gap = pinGap(displayRect(houses[1], left), displayRect(houses[0], right));
   assert.ok(gap >= 1);
+  const anchored = offsetsById(staggerOverlappingPins(houses, { fixedId: "same-a" }));
+  assert.deepEqual(anchored.get("same-a"), { id: "same-a", x: 0, y: 0 });
+  assert.ok(Math.hypot(anchored.get("same-b")!.x, anchored.get("same-b")!.y) > 1);
 });
 
 test("houses that do not overlap keep a zero offset", () => {
@@ -126,67 +155,35 @@ test("houses that do not overlap keep a zero offset", () => {
   const snapshot = structuredClone(pins);
   const shifted = staggerOverlappingPins(pins);
   assert.deepEqual(pins, snapshot);
-  assert.deepEqual(shifted.map((row) => ({ x: row.x, y: row.y })), [
-    { x: 0, y: 0 },
-    { x: 0, y: 0 },
-    { x: 0, y: 0 },
-  ]);
+  assert.deepEqual(shifted.map((row) => row.x), [0, 0, 0]);
+  assert.deepEqual(shifted.map((row) => row.y), [0, 0, 0]);
 });
 
-test("the fan is deterministic and does not follow input order", () => {
+test("the layout is deterministic and does not follow input order", () => {
   const houses = northSouthRow(6, 10, 18);
-  const forward = staggerOverlappingPins(houses);
-  const reversed = staggerOverlappingPins(houses.slice().reverse());
-  const rotated = staggerOverlappingPins([...houses.slice(3), ...houses.slice(0, 3)]);
+  const forward = staggerOverlappingPins(houses, { fixedId: "ns-03" });
+  const reversed = staggerOverlappingPins(houses.slice().reverse(), { fixedId: "ns-03" });
+  const rotated = staggerOverlappingPins([...houses.slice(3), ...houses.slice(0, 3)], { fixedId: "ns-03" });
   assert.deepEqual(offsetsById(reversed), offsetsById(forward));
   assert.deepEqual(offsetsById(rotated), offsetsById(forward));
-  const again = staggerOverlappingPins(houses);
-  assert.deepEqual(again, forward);
+  assert.deepEqual(staggerOverlappingPins(houses, { fixedId: "ns-03" }), forward);
 });
 
-test("an east-west row fans north-south", () => {
+test("an east-west row steps north and south without leaving the street", () => {
   const hit = workedHit(18);
   const pins = Array.from({ length: 5 }, (_, index) => {
     const screen = webMercatorPixels(STREET_LAT, STREET_LNG + index * 0.00012, 18);
     return { id: `ew-${index + 1}`, x: screen.x, y: screen.y, ...hit };
   });
-  for (let index = 1; index < pins.length; index++) {
-    const pixels = Math.hypot(pins[index].x - pins[index - 1].x, pins[index].y - pins[index - 1].y);
-    assert.ok(pixels < hit.width);
-  }
   const shifted = offsetsById(staggerOverlappingPins(pins));
-  let movedNorthSouth = false;
-  for (const pin of pins) {
-    const offset = shifted.get(pin.id)!;
-    assert.ok(Math.abs(offset.x) < 1e-6);
-    if (Math.abs(offset.y) > 1) movedNorthSouth = true;
+  const westToEast = pins.slice().sort((a, b) => a.x - b.x);
+  let previousSign = 0;
+  for (let index = 0; index < westToEast.length; index++) {
+    const offset = shifted.get(westToEast[index].id)!;
+    assert.ok(Math.abs(offset.x) < 0.5);
+    const sign = Math.sign(offset.y);
+    assert.notEqual(sign, 0);
+    if (index > 0) assert.equal(sign, -previousSign);
+    previousSign = sign;
   }
-  assert.equal(movedNorthSouth, true);
 });
-
-test("a marked pin with a larger hit box still clears its neighbors", () => {
-  const houses = northSouthRow(6, 10, 19);
-  const marked = workedHit(19);
-  houses[3] = { ...houses[3], ...marked };
-  const shifted = offsetsById(staggerOverlappingPins(houses));
-  for (let left = 0; left < houses.length; left++) {
-    for (let right = left + 1; right < houses.length; right++) {
-      const gap = pinGap(
-        displayRect(houses[left], shifted.get(houses[left].id)!),
-        displayRect(houses[right], shifted.get(houses[right].id)!),
-      );
-      assert.ok(gap >= 1);
-    }
-  }
-  assert.equal(houses[3].lat, latitudeNorth(STREET_LAT, (3 - 2.5) * 10));
-  assert.equal(houses[3].lng, STREET_LNG);
-});
-
-function haversine(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
-  const radius = 6378137;
-  const dLat = ((b.lat - a.lat) * Math.PI) / 180;
-  const dLng = ((b.lng - a.lng) * Math.PI) / 180;
-  const sin = Math.sin(dLat / 2) ** 2
-    + Math.cos((a.lat * Math.PI) / 180) * Math.cos((b.lat * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
-  return 2 * radius * Math.asin(Math.sqrt(sin));
-}

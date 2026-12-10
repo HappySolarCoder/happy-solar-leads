@@ -103,6 +103,8 @@ interface LeadMapProps {
   hotFilter?: HotPinFilter;
   /** Zoomed-out 3PL counts. Undefined keeps the pre-166 map. */
   hotOverview?: HotOverviewPoint[];
+  /** False draws every pin on its real coordinate. The knocking map leaves this on. */
+  spreadPins?: boolean;
 }
 
 const DEFAULT_CENTER: [number, number] = [43.1566, -77.6088];
@@ -136,19 +138,56 @@ function markerHitBox(marker: L.Marker): Pick<StaggerPin, 'width' | 'height' | '
   return { width: Math.max(1, size.x), height: Math.max(1, size.y), anchorX: anchor.x, anchorY: anchor.y };
 }
 
+const fanLayers = new WeakMap<L.Map, L.LayerGroup>();
+
+function fanLayer(map: L.Map): L.LayerGroup {
+  let layer = fanLayers.get(map);
+  if (!layer) {
+    if (!map.getPane('raydar-pin-fan')) {
+      const pane = map.createPane('raydar-pin-fan');
+      pane.style.zIndex = '650';
+      pane.style.pointerEvents = 'none';
+    }
+    layer = L.layerGroup().addTo(map);
+    fanLayers.set(map, layer);
+  }
+  return layer;
+}
+
+/** The open pin, or the single newest knock, stays on the house. Ties do not pick a winner. */
+function anchoredPin(entries: Map<string, PinEntry>, selectedId?: string): string | undefined {
+  if (selectedId && entries.has(selectedId)) return selectedId;
+  let bestAt = -1;
+  const ids: string[] = [];
+  entries.forEach((entry, id) => {
+    const at = latestVisit(entry.lead);
+    if (at > bestAt) {
+      bestAt = at;
+      ids.length = 0;
+      ids.push(id);
+    } else if (at === bestAt) ids.push(id);
+  });
+  return bestAt > 0 && ids.length === 1 ? ids[0] : undefined;
+}
+
 /** Slide overlapping icons apart. The lead's stored coordinates stay where they are. */
-function fanOverlappingMarkers(map: L.Map, entries: Map<string, PinEntry>) {
+function fanOverlappingMarkers(map: L.Map, entries: Map<string, PinEntry>, selectedId?: string, enabled = true) {
   if (!map.getContainer()?.isConnected) return;
+  const guides = fanLayer(map);
   const place = (entry: PinEntry, lat: number, lng: number) => {
     const at = entry.marker.getLatLng();
     if (Math.abs(at.lat - lat) > 1e-8 || Math.abs(at.lng - lng) > 1e-8) entry.marker.setLatLng([lat, lng]);
   };
-  if (map.getZoom() < 15) {
+  const restore = () => {
+    guides.clearLayers();
     entries.forEach((entry) => {
       const lat = entry.lead.lat;
       const lng = entry.lead.lng;
       if (typeof lat === 'number' && typeof lng === 'number') place(entry, lat, lng);
     });
+  };
+  if (!enabled || map.getZoom() < 15) {
+    restore();
     return;
   }
   const pins: StaggerPin[] = [];
@@ -159,13 +198,28 @@ function fanOverlappingMarkers(map: L.Map, entries: Map<string, PinEntry>) {
     const point = map.latLngToLayerPoint([lat, lng]);
     pins.push({ id, x: point.x, y: point.y, ...markerHitBox(entry.marker) });
   });
-  const offsets = new Map(staggerOverlappingPins(pins).map((row) => [row.id, row]));
+  const fixedId = anchoredPin(entries, selectedId);
+  const offsets = new Map(staggerOverlappingPins(pins, { fixedId }).map((row) => [row.id, row]));
+  guides.clearLayers();
   for (const pin of pins) {
     const entry = entries.get(pin.id);
     const shift = offsets.get(pin.id);
     if (!entry || !shift) continue;
+    const moved = Math.hypot(shift.x, shift.y) >= 0.5;
     const display = map.layerPointToLatLng(L.point(pin.x + shift.x, pin.y + shift.y));
     place(entry, display.lat, display.lng);
+    if (!moved || entry.lead.lat == null || entry.lead.lng == null) continue;
+    const home = L.latLng(entry.lead.lat, entry.lead.lng);
+    const line = L.polyline([home, display], {
+      pane: 'raydar-pin-fan', color: '#fffef8', weight: 1.5, opacity: 0.8,
+      interactive: false, className: 'pin-fan-leader',
+    });
+    const dot = L.circleMarker(home, {
+      pane: 'raydar-pin-fan', radius: 3.5, color: '#ffffff', weight: 1.5, opacity: 0.95,
+      fillColor: '#173240', fillOpacity: 1, interactive: false, className: 'pin-fan-dot',
+    });
+    line.addTo(guides);
+    dot.addTo(guides);
   }
 }
 
@@ -222,6 +276,7 @@ export default function LeadMap({
   hotLeads,
   hotFilter = 'all',
   hotOverview,
+  spreadPins = true,
 }: LeadMapProps) {
   const [homeownerMap, setHomeownerMap] = useState<L.Map | null>(null);
   const [mapView, setMapView] = useState<View | null>(null);
@@ -278,6 +333,8 @@ export default function LeadMap({
   const pinEntriesRef = useRef(new Map<string, PinEntry>());
   const routeModeRef = useRef(false);
   const selectedPinRef = useRef<string | undefined>(undefined);
+  const spreadPinsRef = useRef(spreadPins);
+  spreadPinsRef.current = spreadPins;
   // Selecting a door only changes its outline. Do not replace its Leaflet icon
   // or restart batched marker reconciliation while a touch event is in progress.
   useEffect(() => {
@@ -289,6 +346,15 @@ export default function LeadMap({
       if (entry) markPinSelected(entry, id === selectedLeadId);
     }
   }, [selectedLeadId]);
+  // The pin the rep just opened stays on the house. Neighbors step aside after the tap.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const map = mapInstanceRef.current;
+      if (!map) return;
+      fanOverlappingMarkers(map, pinEntriesRef.current, selectedLeadId, spreadPinsRef.current);
+    }, FAN_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [selectedLeadId, spreadPins]);
   const clickRef = useRef(onLeadClick);
   useEffect(() => { clickRef.current = onLeadClick; }, [onLeadClick]);
   const attachedHomeRef = useRef('');
@@ -1001,7 +1067,9 @@ export default function LeadMap({
         if (process.env.NODE_ENV !== 'production') console.debug('[LeadMap] Pin reconciliation', {visible: eligible.length, created, updated, removed: removed.length});
         // Overlapping houses are fanned after the map settles. Offsets are not stored.
         window.clearTimeout(staggerTimer);
-        staggerTimer = window.setTimeout(() => { if (!cancelled) fanOverlappingMarkers(map, entries); }, FAN_DEBOUNCE_MS);
+        staggerTimer = window.setTimeout(() => {
+          if (!cancelled) fanOverlappingMarkers(map, entries, selectedPinRef.current, spreadPinsRef.current);
+        }, FAN_DEBOUNCE_MS);
       }
     };
     frame = requestAnimationFrame(renderBatch);

@@ -1,11 +1,11 @@
 /**
- * Screen-space fan for pins whose hit boxes overlap.
+ * Screen-space nudge for pins whose hit boxes overlap.
  * Offsets are render-only. Callers must keep the stored latitude and longitude
  * and must not write the shifted point back to a lead or to Firestore.
  *
- * Overlap is the hit rectangle, which is the tappable icon. A north-south row
- * fans east-west, perpendicular to the row. Placement order is the lead id, so
- * the same houses always land in the same slots.
+ * A row keeps its order. Each pin stays on its true position along the street
+ * and steps across the street, alternating sides. A clump or two houses on the
+ * same point uses a small ring. The selected pin is left on the house.
  */
 
 export type StaggerPin = {
@@ -27,8 +27,19 @@ export type StaggerOffset = {
   y: number;
 };
 
-/** Clearance between fanned hit boxes so their edges do not share a tap. */
+/** Clearance between nudged hit boxes so their edges do not share a tap. */
 export const PIN_STAGGER_GAP = 2;
+/** Same-side neighbors are one house apart. This is the gap that alternation is meant to buy. */
+export const PIN_SAME_SIDE_FLOOR = 44;
+const OFFSET_MIN_RATIO = 0.5;
+const OFFSET_SOFT_RATIO = 0.6;
+const OFFSET_CAP_RATIO = 1.5;
+
+export type StaggerOptions = {
+  gap?: number;
+  /** This pin stays on the real coordinate. Neighbors move around it. */
+  fixedId?: string;
+};
 
 const CELL = 64;
 const AXIS_EPSILON = 1e-9;
@@ -82,8 +93,10 @@ function compareId(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** Unit vector perpendicular to the row. Identical points fan east. */
-function perpendicular(members: readonly StaggerPin[]): { ux: number; uy: number } {
+type AxisFrame = { linear: boolean; ax: number; ay: number; ux: number; uy: number };
+
+/** Along-street axis and the across-street direction. +across points east when the row runs north-south. */
+function axisFrame(members: readonly StaggerPin[]): AxisFrame {
   let cx = 0;
   let cy = 0;
   for (const pin of members) {
@@ -102,154 +115,152 @@ function perpendicular(members: readonly StaggerPin[]): { ux: number; uy: number
     yy += dy * dy;
     xy += dx * dy;
   }
-  if (xx + yy < 1e-4) return { ux: 1, uy: 0 };
+  if (xx + yy < 4) return { linear: false, ax: 0, ay: 1, ux: 1, uy: 0 };
   const angle = 0.5 * Math.atan2(2 * xy, xx - yy);
-  let ux = -Math.sin(angle);
-  let uy = Math.cos(angle);
-  if (Math.abs(ux) < AXIS_EPSILON) ux = 0;
-  if (Math.abs(uy) < AXIS_EPSILON) uy = 0;
-  const length = Math.hypot(ux, uy);
-  if (length < AXIS_EPSILON) return { ux: 1, uy: 0 };
-  ux /= length;
-  uy /= length;
+  let ax = Math.cos(angle);
+  let ay = Math.sin(angle);
+  if (Math.abs(ax) < AXIS_EPSILON) ax = 0;
+  if (Math.abs(ay) < AXIS_EPSILON) ay = 0;
+  if (ay < 0 || (ay === 0 && ax < 0)) {
+    ax = -ax;
+    ay = -ay;
+  }
+  let ux = -ay;
+  let uy = ax;
   if (ux < 0 || (ux === 0 && uy < 0)) {
     ux = -ux;
     uy = -uy;
   }
-  return { ux: ux || 0, uy: uy || 0 };
+  const length = Math.hypot(ux, uy) || 1;
+  ux = (ux / length) || 0;
+  uy = (uy / length) || 0;
+  const along = members.map((pin) => pin.x * ax + pin.y * ay);
+  const across = members.map((pin) => pin.x * ux + pin.y * uy);
+  const alongSpan = Math.max(...along) - Math.min(...along);
+  const acrossSpan = Math.max(...across) - Math.min(...across);
+  const linear = alongSpan >= 8 && acrossSpan <= Math.max(6, alongSpan * 0.35);
+  return { linear, ax: ax || 0, ay: ay || 0, ux, uy };
 }
 
-function overlapSide(u: number, bound: number, lessThan: boolean): [number, number] | null {
-  if (Math.abs(u) < AXIS_EPSILON) {
-    const holds = lessThan ? 0 < bound : 0 > bound;
-    return holds ? [-Infinity, Infinity] : null;
+/** Smallest across-street separation that keeps the two hit boxes apart. */
+function minCrossGap(a: StaggerPin, b: StaggerPin, ux: number, uy: number, gap: number): number {
+  if (pinGap(pinRect(a), pinRect(b)) >= gap) return 0;
+  let lo = 0;
+  let hi = Math.max(a.width, b.width, a.height, b.height) + gap + 1;
+  for (let step = 0; step < 18; step++) {
+    const mid = (lo + hi) / 2;
+    if (pinGap(pinRect(a), pinRect(b, mid * ux, mid * uy)) >= gap) hi = mid;
+    else lo = mid;
   }
-  const at = bound / u;
-  if (lessThan) return u > 0 ? [-Infinity, at] : [at, Infinity];
-  return u > 0 ? [at, Infinity] : [-Infinity, at];
+  return hi;
 }
 
-function clip(current: [number, number], next: [number, number]): [number, number] | null {
-  const lo = Math.max(current[0], next[0]);
-  const hi = Math.min(current[1], next[1]);
-  return lo < hi ? [lo, hi] : null;
-}
-
-/** Scalar offsets along `perp` where `pin` would still touch `other`. */
-function forbiddenSpan(
-  pin: StaggerPin,
-  other: StaggerPin,
-  otherDistance: number,
-  ux: number,
-  uy: number,
-  gap: number,
-): [number, number] | null {
-  const ax0 = pin.x - pin.anchorX;
-  const ay0 = pin.y - pin.anchorY;
-  const oLeft = other.x + otherDistance * ux - other.anchorX - gap;
-  const oRight = other.x + otherDistance * ux - other.anchorX + other.width + gap;
-  const oTop = other.y + otherDistance * uy - other.anchorY - gap;
-  const oBottom = other.y + otherDistance * uy - other.anchorY + other.height + gap;
-  const sides = [
-    overlapSide(ux, oRight - ax0, true),
-    overlapSide(ux, oLeft - ax0 - pin.width, false),
-    overlapSide(uy, oBottom - ay0, true),
-    overlapSide(uy, oTop - ay0 - pin.height, false),
-  ];
-  let span: [number, number] | null = [-Infinity, Infinity];
-  for (const side of sides) {
-    if (!side || !span) return null;
-    span = clip(span, side);
+function lineLayout(members: readonly StaggerPin[], fixedId: string | undefined, gap: number): Map<string, { x: number; y: number }> {
+  const frame = axisFrame(members);
+  const sorted = members.slice().sort((a, b) => {
+    const delta = (a.x - b.x) * frame.ax + (a.y - b.y) * frame.ay;
+    return Math.abs(delta) > 1e-6 ? delta : compareId(a.id, b.id);
+  });
+  const box = Math.max(...sorted.map((pin) => Math.max(pin.width, pin.height)));
+  const cap = OFFSET_CAP_RATIO * box;
+  const anchor = fixedId && sorted.some((pin) => pin.id === fixedId) ? fixedId : undefined;
+  let needed = 0;
+  for (let index = 1; index < sorted.length; index++) {
+    const previous = sorted[index - 1];
+    const pin = sorted[index];
+    const cross = minCrossGap(previous, pin, frame.ux, frame.uy, gap);
+    const share = previous.id === anchor || pin.id === anchor ? cross : cross / 2;
+    if (share > needed) needed = share;
   }
-  return span;
-}
+  let step = needed;
+  if (step <= OFFSET_SOFT_RATIO * box) step = Math.max(step, OFFSET_MIN_RATIO * box);
+  step = Math.min(step, cap);
 
-function mergeSpans(spans: Array<[number, number]>): Array<[number, number]> {
-  const sorted = spans.filter(([lo, hi]) => lo < hi).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  const merged: Array<[number, number]> = [];
-  for (const [lo, hi] of sorted) {
-    const last = merged[merged.length - 1];
-    if (!last || lo > last[1]) merged.push([lo, hi]);
-    else last[1] = Math.max(last[1], hi);
+  const scalar = new Map<string, number>();
+  let sign = -1;
+  for (const pin of sorted) {
+    if (pin.id === anchor) {
+      scalar.set(pin.id, 0);
+      continue;
+    }
+    scalar.set(pin.id, sign * step);
+    sign *= -1;
   }
-  return merged;
-}
-
-function closestClear(spans: Array<[number, number]>): number {
-  for (const [lo, hi] of spans) {
-    if (!(lo < 0 && 0 < hi)) continue;
-    if (!Number.isFinite(lo) && !Number.isFinite(hi)) return 0;
-    if (!Number.isFinite(lo)) return hi;
-    if (!Number.isFinite(hi)) return lo;
-    const absLo = Math.abs(lo);
-    const absHi = Math.abs(hi);
-    if (absHi < absLo - 1e-9) return hi;
-    if (absLo < absHi - 1e-9) return lo;
-    return hi >= 0 ? hi : lo;
+  // A second step across (±2d) only when same-side neighbors are still closer than a tap target.
+  for (let index = 0; index < sorted.length; index++) {
+    const pin = sorted[index];
+    const mine = scalar.get(pin.id) ?? 0;
+    if (mine === 0) continue;
+    const signMine = Math.sign(mine);
+    for (let earlier = index - 1; earlier >= 0; earlier--) {
+      const other = scalar.get(sorted[earlier].id) ?? 0;
+      if (other === 0 || Math.sign(other) !== signMine) continue;
+      const along = Math.abs((pin.x - sorted[earlier].x) * frame.ax + (pin.y - sorted[earlier].y) * frame.ay);
+      if (along < PIN_SAME_SIDE_FLOOR) {
+        const outer = Math.min(cap, Math.abs(step) * 2);
+        if (outer > Math.abs(mine)) scalar.set(pin.id, signMine * outer);
+      }
+      break;
+    }
   }
-  return 0;
-}
 
-function placedRect(pin: StaggerPin, distance: number, ux: number, uy: number): Rect {
-  return pinRect(pin, distance * ux, distance * uy);
-}
-
-function hitsPlaced(
-  pin: StaggerPin,
-  distance: number,
-  placed: ReadonlyArray<{ pin: StaggerPin; distance: number }>,
-  ux: number,
-  uy: number,
-  gap: number,
-): boolean {
-  const rect = placedRect(pin, distance, ux, uy);
-  return placed.some((other) => pinGap(rect, placedRect(other.pin, other.distance, ux, uy)) < gap);
-}
-
-function clearDistance(
-  pin: StaggerPin,
-  placed: ReadonlyArray<{ pin: StaggerPin; distance: number }>,
-  ux: number,
-  uy: number,
-  gap: number,
-): number {
-  const spans: Array<[number, number]> = [];
-  for (const other of placed) {
-    const span = forbiddenSpan(pin, other.pin, other.distance, ux, uy, gap);
-    if (span) spans.push(span);
+  const offsets = new Map<string, { x: number; y: number }>();
+  for (const pin of sorted) {
+    const distance = scalar.get(pin.id) ?? 0;
+    offsets.set(pin.id, { x: cleanPixel(distance * frame.ux), y: cleanPixel(distance * frame.uy) });
   }
-  let distance = closestClear(mergeSpans(spans));
-  if (!Number.isFinite(distance)) distance = 0;
-  const step = distance >= 0 ? 0.25 : -0.25;
-  for (let attempt = 0; attempt < 8 && hitsPlaced(pin, distance, placed, ux, uy, gap); attempt++) {
-    distance += step;
-  }
-  return distance;
+  return offsets;
 }
 
-function fanCluster(members: readonly StaggerPin[], gap: number): Map<string, { x: number; y: number }> {
+function ringLayout(members: readonly StaggerPin[], fixedId: string | undefined, gap: number): Map<string, { x: number; y: number }> {
+  const box = Math.max(...members.map((pin) => Math.max(pin.width, pin.height)));
+  const cap = OFFSET_CAP_RATIO * box;
+  const sorted = members.slice().sort((a, b) => compareId(a.id, b.id));
+  const anchor = fixedId && sorted.some((pin) => pin.id === fixedId) ? fixedId : undefined;
+  const orbit = sorted.filter((pin) => pin.id !== anchor);
+  const offsets = new Map<string, { x: number; y: number }>();
+  if (anchor) offsets.set(anchor, { x: 0, y: 0 });
+  const count = orbit.length;
+  if (count === 0) return offsets;
+  let radius = count === 1 ? 0 : (box + gap) / (2 * Math.sin(Math.PI / count));
+  if (anchor) radius = Math.max(radius, box + gap);
+  if (count === 1 && !anchor) radius = 0;
+  radius = Math.min(Math.max(radius, 0), cap);
+  orbit.forEach((pin, index) => {
+    const angle = count === 1 ? 0 : (index * 2 * Math.PI) / count;
+    offsets.set(pin.id, {
+      x: cleanPixel(radius * Math.cos(angle)),
+      y: cleanPixel(radius * Math.sin(angle)),
+    });
+  });
+  return offsets;
+}
+
+function layoutCluster(members: readonly StaggerPin[], fixedId: string | undefined, gap: number): Map<string, { x: number; y: number }> {
   const offsets = new Map<string, { x: number; y: number }>();
   if (members.length < 2) {
     if (members[0]) offsets.set(members[0].id, { x: 0, y: 0 });
     return offsets;
   }
-  const { ux, uy } = perpendicular(members);
-  const placed: Array<{ pin: StaggerPin; distance: number }> = [];
-  const sorted = members.slice().sort((a, b) => compareId(a.id, b.id));
-  for (const pin of sorted) {
-    const distance = clearDistance(pin, placed, ux, uy, gap);
-    placed.push({ pin, distance });
-    offsets.set(pin.id, { x: cleanPixel(distance * ux), y: cleanPixel(distance * uy) });
-  }
-  return offsets;
+  const frame = axisFrame(members);
+  return frame.linear ? lineLayout(members, fixedId, gap) : ringLayout(members, fixedId, gap);
+}
+
+function readOptions(gapOrOptions: number | StaggerOptions | undefined): { gap: number; fixedId?: string } {
+  if (typeof gapOrOptions === "number") return { gap: gapOrOptions };
+  return { gap: gapOrOptions?.gap ?? PIN_STAGGER_GAP, fixedId: gapOrOptions?.fixedId };
 }
 
 /**
  * Pixel offsets that separate overlapping hit boxes.
  * Input pins and their coordinates are not modified.
- * Work is a grid bucket over visible pins, then a fan inside each overlap group.
+ * Work is a grid bucket over visible pins, then one layout per overlap group.
  */
-export function staggerOverlappingPins(pins: readonly StaggerPin[], gap = PIN_STAGGER_GAP): StaggerOffset[] {
+export function staggerOverlappingPins(
+  pins: readonly StaggerPin[],
+  gapOrOptions: number | StaggerOptions = PIN_STAGGER_GAP,
+): StaggerOffset[] {
+  const { gap, fixedId } = readOptions(gapOrOptions);
   const usable: number[] = [];
   for (let index = 0; index < pins.length; index++) if (finitePin(pins[index])) usable.push(index);
 
@@ -302,7 +313,7 @@ export function staggerOverlappingPins(pins: readonly StaggerPin[], gap = PIN_ST
 
   const byId = new Map<string, { x: number; y: number }>();
   for (const group of groups.values()) {
-    for (const [id, offset] of fanCluster(group, gap)) byId.set(id, offset);
+    for (const [id, offset] of layoutCluster(group, fixedId, gap)) byId.set(id, offset);
   }
 
   return pins.map((pin) => {
